@@ -16,10 +16,17 @@
 
 #include "util/util.h"
 #include "util/mem.h"
+#include "util/memq.h"
+
+#include "hal/ccm.h"
+#include "hal/radio.h"
 
 #include "pdu_df.h"
 #include "pdu_vendor.h"
 #include "pdu.h"
+
+#include "lll.h"
+#include "lll_conn_iso.h"
 
 #include "lll_hdt_internal.h"
 
@@ -249,3 +256,72 @@ bool lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
 
 	return true;
 }
+
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+void lll_hdt_cis_tx_pkt_set(struct lll_conn_iso_stream *cis_lll, const uint8_t *crc_init,
+			    const struct pdu_cis *pdu_tx)
+{
+	/* NULL PDU is sent using the short format */
+	const struct lll_hdt_hdr hdr = {
+		.nesn = cis_lll->hdt.nesn,
+		.sn = cis_lll->hdt.sn,
+		.ll_id = pdu_tx->ll_id,
+		.len = pdu_tx->len,
+		.md_cie = pdu_tx->cie,
+		.is_short = pdu_tx->npi,
+	};
+
+	lll_hdt_tx_pkt_build(cis_lll->hdt.hpa, crc_init, &hdr, pdu_tx->payload);
+
+	radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
+			    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
+						 PHY_GFSK(cis_lll->tx.phy),
+						 RADIO_PKT_CONF_CTE_DISABLED));
+
+	radio_pkt_tx_set(hdt_tx_pkt);
+}
+
+void lll_hdt_cis_rx_pkt_set(struct lll_conn_iso_stream *cis_lll)
+{
+	radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
+			    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
+						 PHY_GFSK(cis_lll->rx.phy),
+						 RADIO_PKT_CONF_CTE_DISABLED));
+
+	radio_pkt_rx_set(lll_hdt_rx_pkt_get());
+}
+
+bool lll_hdt_cis_rx_pkt_parse(struct lll_conn_iso_stream *cis_lll, const uint8_t *crc_init,
+			      struct pdu_cis *pdu_rx)
+{
+	struct lll_hdt_hdr hdr;
+	bool is_ack;
+	bool is_new;
+
+	if (!lll_hdt_rx_pkt_parse(cis_lll->hdt.hpa, crc_init, cis_lll->rx.max_pdu, &hdr,
+				  pdu_rx->payload)) {
+		return false;
+	}
+
+	/* Payload window size of 1, NESN acknowledges the current payload
+	 * when it equals CurrentPayloadNumber + 1, a payload is new when SN
+	 * equals ExpectedPayloadNumber.
+	 */
+	is_ack = (hdr.nesn == ((cis_lll->hdt.sn + 1U) & LLL_HDT_SN_MASK));
+	is_new = (hdr.sn == cis_lll->hdt.nesn);
+
+	/* Represent the acknowledgment using the 1-bit SN and NESN of the
+	 * CIS PDU header, so that the CIS ISRs process it unchanged.
+	 */
+	pdu_rx->nesn = is_ack ? (cis_lll->sn ^ 1U) : cis_lll->sn;
+	pdu_rx->sn = is_new ? cis_lll->nesn : (cis_lll->nesn ^ 1U);
+	pdu_rx->ll_id = hdr.ll_id;
+	pdu_rx->cie = hdr.md_cie;
+	pdu_rx->npi = hdr.is_short;
+	pdu_rx->rfu0 = 0U;
+	pdu_rx->rfu1 = 0U;
+	pdu_rx->len = hdr.len;
+
+	return true;
+}
+#endif /* CONFIG_BT_CTLR_CONN_ISO */

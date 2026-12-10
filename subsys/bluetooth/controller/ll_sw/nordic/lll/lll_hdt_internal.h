@@ -31,3 +31,11 @@ void lll_hdt_tx_pkt_build(const uint8_t *hpa, const uint8_t *crc_init,
 bool lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
 			  uint16_t len_max, struct lll_hdt_hdr *hdr,
 			  uint8_t *payload);
+struct lll_conn_iso_stream;
+struct pdu_cis;
+
+void lll_hdt_cis_tx_pkt_set(struct lll_conn_iso_stream *cis_lll, const uint8_t *crc_init,
+			    const struct pdu_cis *pdu_tx);
+void lll_hdt_cis_rx_pkt_set(struct lll_conn_iso_stream *cis_lll);
+bool lll_hdt_cis_rx_pkt_parse(struct lll_conn_iso_stream *cis_lll, const uint8_t *crc_init,
+			      struct pdu_cis *pdu_rx);

@@ -39,6 +39,25 @@ struct lll_conn_iso_stream_rxtx {
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 };
 
+/* Increment the CIS SN and NESN, and the payload numbers used on the LE HDT
+ * PHY.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_SN_INC(cis_lll) \
+	do { \
+		(cis_lll)->sn++; \
+		(cis_lll)->hdt.sn++; \
+	} while (false)
+#define LLL_CIS_NESN_INC(cis_lll) \
+	do { \
+		(cis_lll)->nesn++; \
+		(cis_lll)->hdt.nesn++; \
+	} while (false)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_SN_INC(cis_lll)   ((cis_lll)->sn++)
+#define LLL_CIS_NESN_INC(cis_lll) ((cis_lll)->nesn++)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
 struct lll_conn_iso_stream {
 	uint16_t acl_handle;        /* ACL connection handle (for encryption,
 				     * channel map, crc init)
