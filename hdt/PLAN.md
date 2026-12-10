@@ -116,12 +116,19 @@ are handled as a CRC error.
 - [ ] Measure ISR CPU time (CRC32 RX + TX build) against tIFS with debug pins
       on nrf54l15dk (and nrf52 if available); move the TX build out of the
       ISR or use a hardware CRC if it does not fit
-- [ ] Cap ISO Max_PDU at 242 on HDT in ULL (only a build assert today)
+- [x] Cap ISO Max_PDU at 242 on HDT in ULL (Central CIG parameters and
+      Peripheral `LL_CIS_REQ` check)
 
 ### M8: Feature and parameter exchange
-- [ ] `ll_feat.h` HDT feature bits 76..85 with the extended feature set
-      exchange (`LL_FEATURE_EXT_REQ`); check the peer HDT bit before a PHY
-      update to HDT and before an HDT CIS
+- [x] M8a: Feature Page Exchange (`LL_FEATURE_EXT_REQ/RSP`, opcodes
+      0x2B/0x2C) under `BT_CTLR_EXT_FEAT_SET`; bit 63 on page 0, HDT bit 77
+      on page 1. The Central runs Feature Exchange and page 1 before an HDT
+      PHY update or HDT CIS and requires the peer HDT bit.
+      `LL_UNKNOWN_RSP` marks page 1 as empty. Limitation: a
+      Peripheral-initiated HDT PHY update succeeds only if the Central
+      already has page 1.
+- [ ] HCI LE Read All Local Supported Features / LE Read All Remote
+      Features (optional; Host already has `BT_LE_EXTENDED_FEAT_SET`)
 - [ ] `HCI_LE_Set_HDT_Default_Parameters` (0x00BC)
 - [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`)
 - [ ] `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set

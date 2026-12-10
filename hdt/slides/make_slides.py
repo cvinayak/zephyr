@@ -550,12 +550,13 @@ def slide_status(prs):
         "M4  LLL emulation on nRF LE 2M (short format, PF0)",
         "M5  Throughput bsim on HDT: 644160 bps",
         "M6  CIS on HDT: LL_CIS_REQ / IND [v2], CIS LLL",
+        "M7c ISO Max_PDU cap 242 on HDT",
+        "M8a Feature Page Exchange, peer HDT bit check",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
     nxt = [
-        "M7  nrf54l15dk build, tIFS CPU measurement, ISO Max_PDU cap 242",
-        "M8  Extended feature exchange (bits 76..85), peer HDT check, "
-        "HDT Default Parameters, HDT Config, LL_LENGTH [v2]",
+        "M7  nrf54l15dk build, tIFS CPU measurement",
+        "M8  HDT Default Parameters, HDT Config, LL_LENGTH [v2]",
         "M9  PF0 Extended Header, Rx Portion, PF1, payload windows 2..4, "
         "HDT3..HDT7.5, Link Quality Feedback",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
