@@ -56,6 +56,10 @@ if(CONFIG_BT_CONN)
     lll/lll_central.c
   )
 endif()
+zephyr_library_sources_ifdef(
+  CONFIG_BT_CTLR_PHY_HDT
+  lll/lll_hdt.c
+)
 if(CONFIG_BT_CTLR_CONN_ISO)
   zephyr_library_sources(
     lll/lll_conn_iso.c
