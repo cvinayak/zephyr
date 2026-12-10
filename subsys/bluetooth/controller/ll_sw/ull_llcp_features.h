@@ -203,6 +203,17 @@ static inline bool feature_peer_hdt(struct ll_conn *conn)
 	return (conn->llcp.fpe.valid != 0U) &&
 	       ((conn->llcp.fpe.features_peer & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT)) != 0U);
 }
+
+/*
+ * The peer supports LE HDT packet format 1 when feature page 1 of the peer is
+ * known and has the HDT Packet Format 1 feature bit set.
+ */
+static inline bool feature_peer_hdt_pf1(struct ll_conn *conn)
+{
+	return (conn->llcp.fpe.valid != 0U) &&
+	       ((conn->llcp.fpe.features_peer &
+		 LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) != 0U);
+}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 static inline bool feature_iso_peripheral(struct ll_conn *conn)

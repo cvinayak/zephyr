@@ -249,19 +249,32 @@ struct lll_conn {
 		uint8_t ri:3;
 		/* Rate is emulated using the 4 Mbps radio mode */
 		uint8_t emu_4m:1;
+		/* Payloads transmitted per packet, the peer's ACL Rx window
+		 * size when packet format 1 is used, otherwise 1. Set to 1
+		 * before a PHY update instant that stops transmitting on the
+		 * LE HDT PHY.
+		 */
+		uint8_t win_tx:3;
 		uint8_t :0;
 
 		/* Members written in LLL context */
 		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
 		uint8_t sn:3;
 		uint8_t nesn:3;
-		/* Payload CurrentPayloadNumber transmitted at least once */
-		uint8_t sent:1;
 		/* Flow control state is STOP */
 		uint8_t stop:1;
 		/* Payload at the head of the Tx queue held back by STOP */
 		uint8_t held:1;
+		/* Payloads CurrentPayloadNumber + k transmitted at least once,
+		 * bit k.
+		 */
+		uint8_t sent:4;
 		uint8_t :0;
+
+		/* Lengths of payloads CurrentPayloadNumber + 1 onwards in the
+		 * last packet format 1 packet transmitted.
+		 */
+		uint8_t tx_len[3];
 
 		/* PHYs, Rate Indicator and 4 Mbps emulation used in the current
 		 * connection event, latched in LLL prepare. ULL applies a PHY
@@ -407,6 +420,9 @@ extern struct lll_conn *ull_conn_lll_is_valid_get(struct lll_conn *lll);
 extern void ull_conn_lll_tx_demux_sched(struct lll_conn *lll);
 extern void ull_conn_lll_ack_enqueue(uint16_t handle, struct node_tx *tx);
 extern uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+extern uint16_t ull_conn_lll_hdt_max_tx_sum_get(struct lll_conn *lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 /* Vendor initializer for the connection meta member, called after the native members are set.
  * Writes memory only: radio resources are acquired after the connection request.

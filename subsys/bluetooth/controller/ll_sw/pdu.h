@@ -912,6 +912,7 @@ struct pdu_data_llctrl_feature_ext_rsp {
 	((((acl_rx) - 1U) & 0x03U) | ((((cis_tx) - 1U) & 0x03U) << 2) | \
 	 ((((cis_rx) - 1U) & 0x03U) << 4))
 #define PDU_HDT_CFG_MAX_ACL_RX_OCTETS_MAX  0x1FEFU
+#define PDU_HDT_ACL_RX_WIN_MAX             4U
 
 struct pdu_data_llctrl_hdt_config_req {
 	uint8_t  window_sizes;

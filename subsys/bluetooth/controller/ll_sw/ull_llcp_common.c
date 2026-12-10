@@ -191,8 +191,8 @@ static void hdt_cfg_local_get(struct ll_conn *conn, struct proc_ctx *ctx)
 	uint16_t max_rx_octets;
 	uint8_t acl_rx_win;
 
-	/* One payload per HDT packet */
-	acl_rx_win = 1U;
+	/* Payloads per packet format 1 packet, an Rx buffer each */
+	acl_rx_win = MIN(PDU_HDT_ACL_RX_WIN_MAX, CONFIG_BT_CTLR_RX_BUFFERS);
 	ctx->data.hdt_cfg.window_sizes = PDU_HDT_CFG_WIN_SIZES(acl_rx_win, 1U, 1U);
 	ctx->data.hdt_cfg.acl_rx_rates = ull_conn_hdt_rates_get(conn);
 

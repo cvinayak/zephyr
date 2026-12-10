@@ -878,9 +878,9 @@ uint8_t ll_length_max_v2_get(uint8_t phy, uint16_t *max_tx_octets, uint16_t *max
 			     uint16_t *max_rx_octets, uint16_t *max_rx_time, uint8_t *tx_win,
 			     uint8_t *rx_win, uint16_t *max_rx_octets_per_pkt)
 {
-	/* One payload per HDT packet */
-	*tx_win = 1U;
-	*rx_win = 1U;
+	/* Up to PDU_HDT_ACL_RX_WIN_MAX payloads per packet format 1 packet */
+	*tx_win = PDU_HDT_ACL_RX_WIN_MAX;
+	*rx_win = PDU_HDT_ACL_RX_WIN_MAX;
 
 	switch (phy) {
 	case 0x00: /* Maximum across all PHYs */
@@ -2371,6 +2371,16 @@ void ull_conn_tx_ack(uint16_t handle, memq_link_t *link, struct node_tx *tx)
 	ll_tx_ack_put(handle, tx);
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint16_t ull_conn_lll_hdt_max_tx_sum_get(struct lll_conn *lll)
+{
+	const struct ll_conn *conn = HDR_LLL2ULL(lll);
+
+	/* Peer Max_ACL_RX_Octets_Per_Packet, 0 when not known */
+	return conn->llcp.hdt_cfg.max_acl_rx_octets;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 {
 	uint16_t max_tx_octets;
@@ -2459,7 +2469,7 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 		max_tx_octets = PDU_HDT_EMU_PAYLOAD_SIZE_MAX;
 	}
 
-	/* Peer Max_ACL_RX_Octets_Per_Packet, one payload per packet */
+	/* Peer Max_ACL_RX_Octets_Per_Packet, also the limit of a payload */
 	if (LLL_CONN_PHY_TX_HDT(lll)) {
 		const struct ll_conn *conn = HDR_LLL2ULL(lll);
 		uint16_t peer_max_rx_octets = conn->llcp.hdt_cfg.max_acl_rx_octets;

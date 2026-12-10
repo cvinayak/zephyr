@@ -233,6 +233,8 @@ uint8_t ll_create_connection(uint16_t scan_interval, uint16_t scan_window,
 	conn_lll->hdt.nesn = 0U;
 	conn_lll->hdt.ri = 0U;
 	conn_lll->hdt.emu_4m = 0U;
+	conn_lll->hdt.win_tx = 1U;
+	conn_lll->hdt.sent = 0U;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)

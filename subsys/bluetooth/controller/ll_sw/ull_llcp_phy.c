@@ -431,6 +431,24 @@ static uint8_t pu_apply_phy_update(struct ll_conn *conn, struct proc_ctx *ctx)
 		lll->hdt.ri = ull_conn_hdt_ri_get(rates);
 		lll->hdt.emu_4m = (lll->hdt.ri > 1U) ? 1U : 0U;
 	}
+
+	/* Packet format 1 with up to the peer's ACL receive window size of
+	 * payloads per packet, when supported by both the peers and not
+	 * excluded by the Host. Set before the first connection event using
+	 * the LE HDT PHY, unchanged while LLL uses it.
+	 */
+	if ((lll->phy_tx == PHY_HDT) && (old_tx != PHY_HDT)) {
+		uint8_t win_tx = 1U;
+
+		if (((LL_FEAT_PAGE1 & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) !=
+		     0U) &&
+		    feature_peer_hdt_pf1(conn) && (conn->llcp.hdt_cfg.valid != 0U) &&
+		    (conn->hdt_pref.pkt_fmt != BT_HCI_LE_HDT_PF0)) {
+			win_tx = PDU_HDT_CFG_ACL_RX_WIN_GET(conn->llcp.hdt_cfg.window_sizes) + 1U;
+		}
+
+		lll->hdt.win_tx = win_tx;
+	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	return ((old_tx != lll->phy_tx) || (old_rx != lll->phy_rx));
@@ -935,10 +953,37 @@ static void lp_pu_st_wait_rx_phy_update_ind(struct ll_conn *conn, struct proc_ct
 }
 #endif /* CONFIG_BT_PERIPHERAL */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Payloads CurrentPayloadNumber + 1 onwards are not acknowledged after the LE HDT PHY is no
+ * longer used to transmit, the 1-bit NESN does not tell how many of them were received. Transmit
+ * one payload per packet until the instant, the payloads in flight are acknowledged on the LE HDT
+ * PHY.
+ */
+static void pu_hdt_pf1_stop(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint8_t phy_tx;
+
+	if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+		phy_tx = ctx->data.pu.p_to_c_phy;
+	} else {
+		phy_tx = ctx->data.pu.c_to_p_phy;
+	}
+
+	if ((phy_tx != 0U) && ((phy_tx & PHY_HDT) == 0U)) {
+		lll->hdt.win_tx = 1U;
+	}
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void lp_pu_check_instant(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t evt,
 				void *param)
 {
 	uint16_t event_counter = ull_conn_event_counter_at_prepare(conn);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	pu_hdt_pf1_stop(conn, ctx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (is_instant_reached_or_passed(ctx->data.pu.instant, event_counter)) {
 		const uint8_t phy_changed = pu_apply_phy_update(conn, ctx);
@@ -1385,6 +1430,10 @@ static void rp_pu_check_instant(struct ll_conn *conn, struct proc_ctx *ctx, uint
 				void *param)
 {
 	uint16_t event_counter = ull_conn_event_counter_at_prepare(conn);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	pu_hdt_pf1_stop(conn, ctx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (is_instant_reached_or_passed(ctx->data.pu.instant, event_counter)) {
 		ctx->data.pu.error = BT_HCI_ERR_SUCCESS;

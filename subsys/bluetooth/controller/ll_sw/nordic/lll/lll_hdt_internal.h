@@ -55,9 +55,20 @@ struct lll_hdt_lq {
 	uint8_t rate:3;
 };
 
+/* Packet format 1 payload P+k, described by LL Descriptor P+k */
+struct lll_hdt_pl {
+	const uint8_t *data;  /* First block transmitted, or the payload */
+	uint16_t len;         /* Payload Length */
+	uint16_t block_size;  /* BlockSize, length of blocks 0 to Nb - 1 */
+	uint16_t block_map;   /* TxBlockMap, blocks in the Payload Zone */
+	uint8_t nb:4;         /* Nb, index of the last block */
+	uint8_t ll_id:2;      /* LLID */
+	uint8_t valid:1;      /* All blocks received with valid CRC-32 */
+};
+
 /* Fields of a packet that are not part of the payload */
 struct lll_hdt_hdr {
-	uint16_t len;       /* Payload length */
+	uint16_t len;       /* Payload length, packet format 0 */
 	uint8_t nesn:3;     /* NESN in the Control Header */
 	uint8_t sn:3;       /* SN in the Initial Portion */
 	uint8_t ll_id:2;    /* LLID in the Initial Portion */
@@ -70,6 +81,7 @@ struct lll_hdt_hdr {
 	uint8_t stop:1;     /* Stop feature, flow control STOP, ACL only */
 	uint8_t has_lq:1;   /* Link Quality feature present */
 	uint8_t has_rx:1;   /* Rx Portion present */
+	uint8_t pf1:1;      /* Packet format 1 */
 	struct lll_hdt_lq lq;
 
 	/* Rx Portion, RxAck P+0 to P+3 and the RxBitmap P+k fields, omitted
@@ -77,6 +89,13 @@ struct lll_hdt_hdr {
 	 */
 	uint8_t rx_map;
 	uint16_t rx_bitmap[LLL_HDT_WIN_MAX];
+
+	/* Payloads P+0 to P+cnt-1, LL Descriptor P+k present when bit k of
+	 * tx_map is set. Packet format 0 has one payload, P+0.
+	 */
+	uint8_t cnt;
+	uint8_t tx_map;
+	struct lll_hdt_pl pl[LLL_HDT_WIN_MAX];
 };
 
 uint8_t *lll_hdt_tx_pkt_get(void);
@@ -86,6 +105,8 @@ void lll_hdt_tx_pkt_build(const uint8_t *hpa, const uint8_t *crc_init,
 enum lll_hdt_rx_result lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
 					    uint16_t len_max, bool is_cis,
 					    struct lll_hdt_hdr *hdr, uint8_t *payload);
+void lll_hdt_rx_payload_copy(const struct lll_hdt_hdr *hdr, uint8_t k, uint8_t *dst);
+uint16_t lll_hdt_pf1_pkt_len_get(uint8_t cnt, uint16_t pz_len);
 enum lll_hdt_rx_result lll_hdt_rx_ack_get(const struct lll_hdt_hdr *hdr, uint8_t win,
 					  uint8_t cpn, uint8_t sent, uint8_t *ack_cnt,
 					  uint8_t *ack_mask);
