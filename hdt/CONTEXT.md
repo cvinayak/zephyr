@@ -187,6 +187,25 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   `ull_cp_cis_create()` with HDT. `feature_peer_hdt()` gates the Central
   `LL_PHY_UPDATE_IND` choice and `lp_cc_initial_checks()`.
 
+### HDT Configuration Exchange (M8b)
+
+- HCI 0x00BC `le_set_hdt_default_params()` -> `ll_hdt_default_params_set()`
+  in `ull_conn.c` (defaults MIC 128, PF any, rates 0x1F). PF1 returns
+  Unsupported Feature or Parameter Value until feature bit 82 is set.
+- `conn->hdt_pref` (`rates`, `mic_64`, `pkt_fmt`) set at connection setup
+  (`ull_conn_hdt_pref_init()` in `ull_central.c`/`ull_adv.c`) and by
+  `HCI_LE_Set_PHY` with HDT (`ll_phy_hdt_opts_set()`).
+- `ull_conn_hdt_rates_get()` returns the contiguous rates from the lowest
+  among implemented (`HDT_RATES_SUPPORTED`, HDT2 only) and preferred.
+- Procedure `PROC_HDT_CONFIG` in `ull_llcp_common.c`; local values built by
+  `hdt_cfg_local_get()` into `ctx->data.hdt_cfg`; peer values in
+  `conn->llcp.hdt_cfg` (`valid` set by REQ, RSP or `LL_UNKNOWN_RSP`).
+  The local request is skipped when already valid or the peer has no HDT.
+- `ull_llcp.c` `hdt_prerequisites()` queues Feature Exchange, page 1 and
+  HDT config as needed before an HDT PHY update or HDT CIS.
+- `ull_conn_lll_max_tx_octets_get()` caps HDT Tx by the peer
+  Max_ACL_RX_Octets_Per_Packet.
+
 ## Risks
 
 - CPU time in `lll_conn_isr_rx` within tIFS (150 us): RX CRC32 plus TX
