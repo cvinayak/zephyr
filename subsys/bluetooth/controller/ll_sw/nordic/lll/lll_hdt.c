@@ -602,7 +602,7 @@ void lll_hdt_cis_tx_pkt_set(struct lll_conn_iso_stream *cis_lll, const uint8_t *
 		.ll_id = pdu_tx->ll_id,
 		.len = pdu_tx->len,
 		.md_cie = pdu_tx->cie,
-		.ri = LLL_HDT_RI_2M,
+		.ri = cis_lll->hdt.ri,
 		.snr = LLL_HDT_SNR_NONE,
 		.is_short = pdu_tx->npi,
 		.is_cis = 1U,
@@ -612,7 +612,7 @@ void lll_hdt_cis_tx_pkt_set(struct lll_conn_iso_stream *cis_lll, const uint8_t *
 
 	radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
 			    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 PHY_GFSK(cis_lll->tx.phy),
+						 PHY_GFSK(LLL_CIS_PHY_TX(cis_lll)),
 						 RADIO_PKT_CONF_CTE_DISABLED));
 
 	radio_pkt_tx_set(hdt_tx_pkt);
@@ -622,7 +622,7 @@ void lll_hdt_cis_rx_pkt_set(struct lll_conn_iso_stream *cis_lll)
 {
 	radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
 			    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 PHY_GFSK(cis_lll->rx.phy),
+						 PHY_GFSK(LLL_CIS_PHY_RX(cis_lll)),
 						 RADIO_PKT_CONF_CTE_DISABLED));
 
 	radio_pkt_rx_set(lll_hdt_rx_pkt_get());

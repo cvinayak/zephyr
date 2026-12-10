@@ -629,7 +629,7 @@ void lll_conn_isr_rx(void *param)
 		radio_tmr_tifs_set(lll->tifs_rx_us);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-		radio_switch_complete_and_rx(lll->phy_rx);
+		radio_switch_complete_and_rx(LLL_CONN_PHY_RX(lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 		radio_switch_complete_and_rx(0);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -662,7 +662,7 @@ void lll_conn_isr_rx(void *param)
 	pa_lna_enable_us =
 		radio_tmr_tifs_base_get() + lll->tifs_tx_us - cte_len - HAL_RADIO_GPIO_PA_OFFSET;
 #if defined(CONFIG_BT_CTLR_PHY)
-	pa_lna_enable_us -= radio_rx_chain_delay_get(lll->phy_rx, PHY_FLAGS_S8);
+	pa_lna_enable_us -= radio_rx_chain_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
 #else /* !CONFIG_BT_CTLR_PHY */
 	pa_lna_enable_us -= radio_rx_chain_delay_get(0, PHY_FLAGS_S2);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -840,7 +840,7 @@ void lll_conn_isr_tx(void *param)
 			(void)lll_df_conf_cte_rx_enable(df_rx_params->slot_durations,
 						  df_rx_params->ant_sw_len, df_rx_params->ant_ids,
 						  df_rx_cfg->chan, CTE_INFO_IN_S1_BYTE,
-						  lll->phy_rx);
+						  LLL_CONN_PHY_RX(lll));
 		} else {
 			lll_df_conf_cte_info_parsing_enable();
 		}
@@ -855,8 +855,8 @@ void lll_conn_isr_tx(void *param)
 	/* Use special API for SOC that requires compensation for PHYEND event delay. */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_with_delay_compensation_and_tx(lll->phy_rx,
-							     PHY_FLAGS_UNUSED, lll->phy_tx,
+	radio_switch_complete_with_delay_compensation_and_tx(LLL_CONN_PHY_RX(lll),
+							     PHY_FLAGS_UNUSED, LLL_CONN_PHY_TX(lll),
 							     lll->phy_flags, end_evt_delay);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_with_delay_compensation_and_tx(PHY_LEGACY,
@@ -873,7 +873,7 @@ void lll_conn_isr_tx(void *param)
  */
 #if !defined(CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE)
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_tx(lll->phy_rx, PHY_FLAGS_UNUSED, lll->phy_tx,
+	radio_switch_complete_and_tx(LLL_CONN_PHY_RX(lll), PHY_FLAGS_UNUSED, LLL_CONN_PHY_TX(lll),
 				     lll->phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_tx(PHY_LEGACY, PHY_FLAGS_UNUSED, PHY_LEGACY, PHY_FLAGS_UNUSED);
@@ -923,7 +923,7 @@ void lll_conn_isr_tx(void *param)
 	 *       target implementation?
 	 */
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_address_delay_get(lll->phy_tx, PHY_FLAGS_S8);
+	hcto += radio_rx_address_delay_get(LLL_CONN_PHY_TX(lll), PHY_FLAGS_S8);
 #else /* !CONFIG_BT_CTLR_PHY */
 	hcto += radio_rx_address_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -933,9 +933,9 @@ void lll_conn_isr_tx(void *param)
 	hcto += cte_len;
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_address_delay_get(lll->phy_rx, PHY_FLAGS_S8);
-	hcto += addr_us_get(lll->phy_rx);
-	hcto -= radio_tx_chain_delay_get(lll->phy_tx, lll->phy_flags);
+	hcto += radio_rx_address_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
+	hcto += addr_us_get(LLL_CONN_PHY_RX(lll));
+	hcto -= radio_tx_chain_delay_get(LLL_CONN_PHY_TX(lll), lll->phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY */
 	hcto += radio_rx_address_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 	hcto += addr_us_get(0);
@@ -976,7 +976,7 @@ void lll_conn_isr_tx(void *param)
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(radio_tmr_tifs_base_get() + lll->tifs_rx_us -
 				 (EVENT_CLOCK_JITTER_US << 1) -
-				 radio_tx_chain_delay_get(lll->phy_tx,
+				 radio_tx_chain_delay_get(LLL_CONN_PHY_TX(lll),
 							  lll->phy_flags) -
 				 HAL_RADIO_GPIO_LNA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */
@@ -1020,7 +1020,7 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 	max_rx_octets = max_rx_octets_get(lll);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	phy = lll->phy_rx;
+	phy = LLL_CONN_PHY_RX(lll);
 #else /* !CONFIG_BT_CTLR_PHY */
 	phy = 0U;
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -1029,7 +1029,7 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 
 	if (0) {
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	} else if (phy == PHY_HDT) {
+	} else if ((phy & PHY_HDT) != 0U) {
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
 				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_DC, PHY_GFSK(phy),
 							 RADIO_PKT_CONF_CTE_DISABLED));
@@ -1081,7 +1081,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 	}
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	phy = lll->phy_tx;
+	phy = LLL_CONN_PHY_TX(lll);
 	flags = lll->phy_flags;
 #else /* !CONFIG_BT_CTLR_PHY */
 	phy = 0U;
@@ -1091,7 +1091,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 	radio_phy_set(phy, flags);
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	if (phy == PHY_HDT) {
+	if ((phy & PHY_HDT) != 0U) {
 		const bool is_null = (lll->empty != 0U) || (lll->hdt.held != 0U);
 		/* Flow control STOP sent while no Rx buffer is available */
 		const bool stop = (ull_pdu_rx_alloc_peek(3) == NULL);
@@ -1101,7 +1101,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 			.ll_id = pdu_data_tx->ll_id,
 			.len = pdu_data_tx->len,
 			.md_cie = pdu_data_tx->md,
-			.ri = LLL_HDT_RI_2M,
+			.ri = lll->hdt.ri,
 			.snr = LLL_HDT_SNR_NONE,
 			.stop = stop ? 1U : 0U,
 		};

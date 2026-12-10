@@ -109,6 +109,14 @@ struct lll_conn_iso_stream {
 
 		/* Invalid Packet Format received, terminate the CIS */
 		uint8_t fmt_err:1;
+
+		/* Rate Indicator of transmitted packets */
+		uint8_t ri:3;
+		/* Transmit and receive rates are emulated using the 4 Mbps
+		 * radio mode.
+		 */
+		uint8_t tx_4m:1;
+		uint8_t rx_4m:1;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -137,6 +145,15 @@ struct lll_conn_iso_stream {
 	memq_link_t link_tx;
 	memq_link_t *link_tx_free;
 };
+
+/* PHY used to configure the radio, LE HDT PHY may use the 4 Mbps radio mode */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_PHY_TX(cis_lll) PHY_HDT_RADIO((cis_lll)->tx.phy, (cis_lll)->hdt.tx_4m)
+#define LLL_CIS_PHY_RX(cis_lll) PHY_HDT_RADIO((cis_lll)->rx.phy, (cis_lll)->hdt.rx_4m)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_PHY_TX(cis_lll) ((cis_lll)->tx.phy)
+#define LLL_CIS_PHY_RX(cis_lll) ((cis_lll)->rx.phy)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 #define LLL_CONN_ISO_EVENT_COUNT_MAX BIT64_MASK(39)
 

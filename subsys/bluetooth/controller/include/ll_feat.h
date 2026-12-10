@@ -308,7 +308,14 @@
 /* Feature page 1, feature bits 64 to 255, bit positions relative to bit 64 */
 #define LL_FEAT_PAGE1_BIT(bit)   BIT64((bit) - 64U)
 
-#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#if defined(CONFIG_BT_CTLR_PHY_HDT) && defined(CONFIG_BT_CTLR_PHY_4M)
+/* HDT3 and faster rates are emulated using the 4 Mbps radio mode */
+#define LL_FEAT_PAGE1_BIT_HDT    (LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT) | \
+				  LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT6) | \
+				  LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_TX_HDT6) | \
+				  LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT7_5) | \
+				  LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_TX_HDT7_5))
+#elif defined(CONFIG_BT_CTLR_PHY_HDT)
 #define LL_FEAT_PAGE1_BIT_HDT    LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define LL_FEAT_PAGE1_BIT_HDT    0

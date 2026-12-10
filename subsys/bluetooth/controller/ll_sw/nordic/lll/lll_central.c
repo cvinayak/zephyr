@@ -221,7 +221,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_rx(lll->phy_rx);
+	radio_switch_complete_and_rx(LLL_CONN_PHY_RX(lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_rx(0);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -244,7 +244,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(remainder_us +
-				 radio_tx_ready_delay_get(lll->phy_tx,
+				 radio_tx_ready_delay_get(LLL_CONN_PHY_TX(lll),
 							  lll->phy_flags) -
 				 HAL_RADIO_GPIO_PA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */

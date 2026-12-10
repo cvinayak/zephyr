@@ -472,7 +472,7 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 	radio_tx_power_set(RADIO_TXP_DEFAULT);
 #endif /* !CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
 
-	phy = cis_lll->tx.phy;
+	phy = LLL_CIS_PHY_TX(cis_lll);
 	radio_phy_set(phy, cis_lll->tx.phy_flags);
 	radio_aa_set(cis_lll->access_addr);
 	radio_crc_configure(PDU_CRC_POLYNOMIAL, sys_get_le24(conn_lll->crc_init));
@@ -593,7 +593,7 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 	radio_tmr_tifs_set(cis_lll->tifs_us);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_rx(cis_lll->rx.phy);
+	radio_switch_complete_and_rx(LLL_CIS_PHY_RX(cis_lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_rx(0U);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -1132,7 +1132,7 @@ static void isr_tx(void *param)
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
 	/* PHY */
-	radio_phy_set(cis_lll->rx.phy, PHY_FLAGS_S8);
+	radio_phy_set(LLL_CIS_PHY_RX(cis_lll), PHY_FLAGS_S8);
 
 	/* Encryption */
 	if (false) {
@@ -1152,13 +1152,13 @@ static void isr_tx(void *param)
 		cis_lll->rx.ccm.counter = payload_count;
 
 		pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 cis_lll->rx.phy,
+						 LLL_CIS_PHY_RX(cis_lll),
 						 RADIO_PKT_CONF_CTE_DISABLED);
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
 				    (cis_lll->rx.max_pdu + PDU_MIC_SIZE),
 				    pkt_flags);
 		radio_pkt_rx_set(radio_ccm_iso_rx_pkt_set(&cis_lll->rx.ccm,
-							  cis_lll->rx.phy,
+							  LLL_CIS_PHY_RX(cis_lll),
 							  RADIO_PKT_CONF_PDU_TYPE_CIS,
 							  node_rx->pdu));
 #endif /* CONFIG_BT_CTLR_LE_ENC */
@@ -1167,7 +1167,7 @@ static void isr_tx(void *param)
 		uint8_t pkt_flags;
 
 		pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 cis_lll->rx.phy,
+						 LLL_CIS_PHY_RX(cis_lll),
 						 RADIO_PKT_CONF_CTE_DISABLED);
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
 				    cis_lll->rx.max_pdu, pkt_flags);
@@ -1188,9 +1188,9 @@ static void isr_tx(void *param)
 	       HAL_RADIO_TMR_START_DELAY_US;
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_address_delay_get(cis_lll->rx.phy, PHY_FLAGS_S8);
-	hcto += addr_us_get(cis_lll->rx.phy);
-	hcto -= radio_tx_chain_delay_get(cis_lll->tx.phy,
+	hcto += radio_rx_address_delay_get(LLL_CIS_PHY_RX(cis_lll), PHY_FLAGS_S8);
+	hcto += addr_us_get(LLL_CIS_PHY_RX(cis_lll));
+	hcto -= radio_tx_chain_delay_get(LLL_CIS_PHY_TX(cis_lll),
 					 cis_lll->tx.phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY */
 	hcto += radio_rx_address_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
@@ -1213,7 +1213,7 @@ static void isr_tx(void *param)
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(radio_tmr_tifs_base_get() + cis_lll->tifs_us -
 				 (EVENT_CLOCK_JITTER_US << 1) -
-				 radio_tx_chain_delay_get(cis_lll->tx.phy,
+				 radio_tx_chain_delay_get(LLL_CIS_PHY_TX(cis_lll),
 							  cis_lll->tx.phy_flags) -
 				 HAL_RADIO_GPIO_LNA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */
@@ -1889,7 +1889,7 @@ isr_rx_next_subevent:
 		radio_tx_power_set(RADIO_TXP_DEFAULT);
 #endif
 
-		phy = next_cis_lll->tx.phy;
+		phy = LLL_CIS_PHY_TX(next_cis_lll);
 		radio_phy_set(phy, next_cis_lll->tx.phy_flags);
 		radio_aa_set(next_cis_lll->access_addr);
 		radio_crc_configure(PDU_CRC_POLYNOMIAL,
@@ -1993,7 +1993,7 @@ static void isr_prepare_subevent(void *param)
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
 	/* PHY */
-	radio_phy_set(cis_lll->tx.phy, cis_lll->tx.phy_flags);
+	radio_phy_set(LLL_CIS_PHY_TX(cis_lll), cis_lll->tx.phy_flags);
 	radio_aa_set(cis_lll->access_addr);
 	radio_crc_configure(PDU_CRC_POLYNOMIAL, sys_get_le24(conn_lll->crc_init));
 
@@ -2013,7 +2013,7 @@ static void isr_prepare_subevent(void *param)
 		cis_lll->tx.ccm.counter = payload_count;
 
 		pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 cis_lll->tx.phy,
+						 LLL_CIS_PHY_TX(cis_lll),
 						 RADIO_PKT_CONF_CTE_DISABLED);
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
 				    (cis_lll->tx.max_pdu + PDU_MIC_SIZE), pkt_flags);
@@ -2026,7 +2026,7 @@ static void isr_prepare_subevent(void *param)
 		uint8_t pkt_flags;
 
 		pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_CIS,
-						 cis_lll->tx.phy,
+						 LLL_CIS_PHY_TX(cis_lll),
 						 RADIO_PKT_CONF_CTE_DISABLED);
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
 				    cis_lll->tx.max_pdu, pkt_flags);
@@ -2041,7 +2041,7 @@ static void isr_prepare_subevent(void *param)
 	radio_tmr_tifs_set(cis_lll->tifs_us);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_rx(cis_lll->rx.phy);
+	radio_switch_complete_and_rx(LLL_CIS_PHY_RX(cis_lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_rx(0U);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -2095,7 +2095,7 @@ static void isr_prepare_subevent(void *param)
 
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(start_us +
-				 radio_tx_ready_delay_get(cis_lll->rx.phy,
+				 radio_tx_ready_delay_get(LLL_CIS_PHY_RX(cis_lll),
 							  PHY_FLAGS_S8) -
 				 HAL_RADIO_GPIO_PA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */

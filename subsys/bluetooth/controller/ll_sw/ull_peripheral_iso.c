@@ -288,6 +288,24 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 	cis->lll.tx.ft = req->p_ft;
 	cis->lll.tx.max_pdu = sys_le16_to_cpu(req->p_max_pdu);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (req->c_phy == PHY_HDT) {
+		/* LL_CIS_REQ [v2] is validated before the CIS is acquired, the
+		 * highest rate in each direction is used, HDT3 and faster
+		 * rates are emulated using the 4 Mbps radio mode.
+		 */
+		const struct pdu_data_llctrl_cis_req_v2 *req2 = (const void *)req;
+		const uint16_t rates_c_to_p = sys_le16_to_cpu(req2->rates_c_to_p);
+		const uint16_t rates_p_to_c = sys_le16_to_cpu(req2->rates_p_to_c);
+		const uint8_t rx_ri = ull_conn_hdt_ri_get(rates_c_to_p & PDU_HDT_RATE_MASK);
+		const uint8_t tx_ri = ull_conn_hdt_ri_get(rates_p_to_c & PDU_HDT_RATE_MASK);
+
+		cis->lll.hdt.ri = tx_ri;
+		cis->lll.hdt.tx_4m = (tx_ri > 1U) ? 1U : 0U;
+		cis->lll.hdt.rx_4m = (rx_ri > 1U) ? 1U : 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!cis->lll.link_tx_free) {
 		cis->lll.link_tx_free = &cis->lll.link_tx;
 	}

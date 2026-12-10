@@ -173,8 +173,15 @@ static uint8_t default_phy_rx;
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-/* LE HDT PHY rates implemented by the emulation */
+/* LE HDT PHY rates implemented by the emulation, HDT3 and faster rates use the
+ * 4 Mbps radio mode.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_4M)
+#define HDT_RATES_SUPPORTED (PDU_HDT_RATE_HDT2 | PDU_HDT_RATE_HDT3 | PDU_HDT_RATE_HDT4 | \
+			     PDU_HDT_RATE_HDT6 | PDU_HDT_RATE_HDT7_5)
+#else /* !CONFIG_BT_CTLR_PHY_4M */
 #define HDT_RATES_SUPPORTED PDU_HDT_RATE_HDT2
+#endif /* !CONFIG_BT_CTLR_PHY_4M */
 
 static uint8_t default_hdt_rates;
 static uint8_t default_hdt_mic_64;
@@ -1034,6 +1041,42 @@ uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn)
 	}
 
 	return mask;
+}
+
+/* Rates the peer receives on the ACL, ACL_RX_Rates of 0 means the mandatory
+ * rates and the optional rates the peer supports receiving.
+ */
+uint8_t ull_conn_hdt_peer_rx_rates_get(struct ll_conn *conn)
+{
+	const uint64_t features = conn->llcp.fpe.features_peer;
+	uint8_t rates;
+
+	rates = conn->llcp.hdt_cfg.acl_rx_rates & PDU_HDT_RATE_MASK;
+	if (rates != 0U) {
+		return rates;
+	}
+
+	rates = PDU_HDT_RATE_HDT2 | PDU_HDT_RATE_HDT3 | PDU_HDT_RATE_HDT4;
+	if ((features & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT6)) != 0U) {
+		rates |= PDU_HDT_RATE_HDT6;
+		if ((features & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT7_5)) != 0U) {
+			rates |= PDU_HDT_RATE_HDT7_5;
+		}
+	}
+
+	return rates;
+}
+
+/* Rate Indicator of the highest rate in the rates bitmap (Table 2.27), HDT2
+ * when the bitmap is empty.
+ */
+uint8_t ull_conn_hdt_ri_get(uint8_t rates)
+{
+	if (rates == 0U) {
+		return 1U;
+	}
+
+	return find_msb_set(rates);
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

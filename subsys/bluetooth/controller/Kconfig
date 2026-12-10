@@ -803,7 +803,9 @@ config BT_CTLR_PHY_HDT
 	  The radio does not implement the LE HDT PHY modulation. Packets on
 	  the LE HDT PHY use the LE HDT packet format and are transmitted
 	  using the LE 2M PHY radio mode, hence interoperate only with
-	  Controllers using the same emulation.
+	  Controllers using the same emulation. When BT_CTLR_PHY_4M is
+	  enabled, the HDT3, HDT4, HDT6 and HDT7.5 rates are supported and
+	  are transmitted using the Nordic proprietary 4 Mbps radio mode.
 
 	  Encryption Key Schedule is not supported. The PHY Update procedure
 	  does not select the LE HDT PHY on an encrypted connection and

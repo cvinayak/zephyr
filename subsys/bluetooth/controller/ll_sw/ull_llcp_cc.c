@@ -303,9 +303,13 @@ static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 
 	if (c_hdt || p_hdt) {
 		const struct pdu_data_llctrl_cis_req_v2 *req = &pdu->llctrl.cis_req_v2;
+		const uint16_t rates_c_to_p = sys_le16_to_cpu(req->rates_c_to_p);
+		const uint16_t rates_p_to_c = sys_le16_to_cpu(req->rates_p_to_c);
+		const uint16_t rates = ull_conn_hdt_rates_get(conn);
 
 		/* Both directions on the LE HDT PHY, LL_CIS_REQ [v2] or above,
-		 * the HDT2 rate in each direction with data, no packet format 1
+		 * at least one rate in each direction with data and only the
+		 * rates allowed by the local Controller, no packet format 1
 		 * features (Payload Window Size of 1, no MIC), and Max_PDU
 		 * within the emulated LE HDT PHY packet.
 		 */
@@ -313,10 +317,9 @@ static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 		    (sys_le16_to_cpu(req->v1.c_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
 		    (sys_le16_to_cpu(req->v1.p_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
 		    (pdu->len < PDU_DATA_LLCTRL_LEN(cis_req_v2)) ||
-		    ((req->v1.c_bn != 0U) &&
-		     ((sys_le16_to_cpu(req->rates_c_to_p) & PDU_CIS_REQ_RATE_HDT2) == 0U)) ||
-		    ((req->v1.p_bn != 0U) &&
-		     ((sys_le16_to_cpu(req->rates_p_to_c) & PDU_CIS_REQ_RATE_HDT2) == 0U)) ||
+		    ((rates_c_to_p & ~rates) != 0U) || ((rates_p_to_c & ~rates) != 0U) ||
+		    ((req->v1.c_bn != 0U) && (rates_c_to_p == 0U)) ||
+		    ((req->v1.p_bn != 0U) && (rates_p_to_c == 0U)) ||
 		    (req->pws_mic != 0U)) {
 			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 		}

@@ -310,6 +310,8 @@ struct proc_ctx {
 #endif /* defined(CONFIG_BT_PERIPHERAL) */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 			uint8_t  pca_h;
+			/* LE HDT PHY rates allowed in both directions */
+			uint8_t  rates;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_CENTRAL_ISO)
 			uint32_t cig_sync_delay;
