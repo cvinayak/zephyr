@@ -380,6 +380,11 @@ void llcp_lr_rx(struct ll_conn *conn, struct proc_ctx *ctx, memq_link_t *link,
 		llcp_lp_cs_rx(conn, ctx, rx);
 		break;
 #endif /* CONFIG_BT_CTLR_CHANNEL_SOUNDING */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		llcp_lp_comm_rx(conn, ctx, rx);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -554,6 +559,11 @@ static void lr_act_run(struct ll_conn *conn)
 		llcp_lp_comm_run(conn, ctx, NULL);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		llcp_lp_comm_run(conn, ctx, NULL);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 	case PROC_PERIODIC_SYNC:
 		llcp_lp_past_run(conn, ctx, NULL);

@@ -289,6 +289,8 @@ void ll_length_max_get(uint16_t *const max_tx_octets,
 uint8_t ll_phy_get(uint16_t handle, uint8_t *const tx, uint8_t *const rx);
 uint8_t ll_phy_default_set(uint8_t tx, uint8_t rx);
 uint8_t ll_phy_req_send(uint16_t handle, uint8_t tx, uint8_t flags, uint8_t rx);
+uint8_t ll_phy_hdt_opts_set(uint16_t handle, uint16_t opts);
+uint8_t ll_hdt_default_params_set(uint8_t mic_len, uint8_t pkt_fmt, uint16_t rates);
 
 uint8_t ll_set_min_used_chans(uint16_t handle, uint8_t const phys,
 		     uint8_t const min_used_chans);
