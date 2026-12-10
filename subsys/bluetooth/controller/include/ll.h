@@ -280,6 +280,11 @@ uint8_t ll_fsu_req_send(uint16_t handle, uint16_t fsu_min, uint16_t fsu_max, uin
 			uint16_t spacing_type);
 uint8_t ll_length_req_v2_send(uint16_t handle, uint16_t tx_octets, uint16_t tx_time,
 			      uint8_t phys);
+uint8_t ll_length_default_v2_get(uint8_t phys, uint16_t *max_tx_octets, uint16_t *max_tx_time);
+uint8_t ll_length_default_v2_set(uint16_t max_tx_octets, uint16_t max_tx_time, uint8_t phys);
+uint8_t ll_length_max_v2_get(uint8_t phy, uint16_t *max_tx_octets, uint16_t *max_tx_time,
+			     uint16_t *max_rx_octets, uint16_t *max_rx_time, uint8_t *tx_win,
+			     uint8_t *rx_win, uint16_t *max_rx_octets_per_pkt);
 void ll_length_default_get(uint16_t *const max_tx_octets,
 			   uint16_t *const max_tx_time);
 uint8_t ll_length_default_set(uint16_t max_tx_octets, uint16_t max_tx_time);

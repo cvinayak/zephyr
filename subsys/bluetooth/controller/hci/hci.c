@@ -1027,6 +1027,8 @@ static void read_supported_commands(struct net_buf *buf, struct net_buf **evt)
 	rp->commands[52] |= BIT(1);
 	/* LE Set Data Length [v2] */
 	rp->commands[52] |= BIT(3);
+	/* LE Read Maximum, Read and Write Suggested Default Data Length [v2] */
+	rp->commands[50] |= BIT(5) | BIT(6) | BIT(7);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 	/* LE Request Peer SCA */
@@ -2937,6 +2939,74 @@ static void le_read_max_data_len(struct net_buf *buf, struct net_buf **evt)
 	rp->max_rx_time = sys_cpu_to_le16(max_rx_time);
 	rp->status = 0x00;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void le_read_default_data_len_v2(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_read_default_data_len_v2 *cmd = (void *)buf->data;
+	struct bt_hci_rp_le_read_default_data_len *rp;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint8_t status;
+
+	status = ll_length_default_v2_get(cmd->phys, &max_tx_octets, &max_tx_time);
+	if (status != 0U) {
+		*evt = cmd_complete_status(status);
+		return;
+	}
+
+	rp = hci_cmd_complete(evt, sizeof(*rp));
+	rp->max_tx_octets = sys_cpu_to_le16(max_tx_octets);
+	rp->max_tx_time = sys_cpu_to_le16(max_tx_time);
+	rp->status = 0x00;
+}
+
+static void le_write_default_data_len_v2(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_write_default_data_len_v2 *cmd = (void *)buf->data;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint8_t status;
+
+	max_tx_octets = sys_le16_to_cpu(cmd->max_tx_octets);
+	max_tx_time = sys_le16_to_cpu(cmd->max_tx_time);
+	status = ll_length_default_v2_set(max_tx_octets, max_tx_time, cmd->phys);
+
+	*evt = cmd_complete_status(status);
+}
+
+static void le_read_max_data_len_v2(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_read_max_data_len_v2 *cmd = (void *)buf->data;
+	struct bt_hci_rp_le_read_max_data_len_v2 *rp;
+	uint16_t max_rx_octets_per_pkt;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint16_t max_rx_octets;
+	uint16_t max_rx_time;
+	uint8_t max_tx_win;
+	uint8_t max_rx_win;
+	uint8_t status;
+
+	status = ll_length_max_v2_get(cmd->phy, &max_tx_octets, &max_tx_time, &max_rx_octets,
+				      &max_rx_time, &max_tx_win, &max_rx_win,
+				      &max_rx_octets_per_pkt);
+	if (status != 0U) {
+		*evt = cmd_complete_status(status);
+		return;
+	}
+
+	rp = hci_cmd_complete(evt, sizeof(*rp));
+	rp->max_tx_octets = sys_cpu_to_le16(max_tx_octets);
+	rp->max_tx_time = sys_cpu_to_le16(max_tx_time);
+	rp->max_rx_octets = sys_cpu_to_le16(max_rx_octets);
+	rp->max_rx_time = sys_cpu_to_le16(max_rx_time);
+	rp->max_tx_win = max_tx_win;
+	rp->max_rx_win = max_rx_win;
+	rp->max_rx_octets_per_pkt = sys_cpu_to_le16(max_rx_octets_per_pkt);
+	rp->status = 0x00;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_PHY)
@@ -5110,6 +5180,18 @@ static int controller_cmd_handle(uint16_t  ocf, struct net_buf *cmd,
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case BT_OCF(BT_HCI_OP_LE_SET_DATA_LEN_V2):
 		le_set_data_len_v2(cmd, evt);
+		break;
+
+	case BT_OCF(BT_HCI_OP_LE_READ_MAX_DATA_LEN_V2):
+		le_read_max_data_len_v2(cmd, evt);
+		break;
+
+	case BT_OCF(BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN_V2):
+		le_read_default_data_len_v2(cmd, evt);
+		break;
+
+	case BT_OCF(BT_HCI_OP_LE_WRITE_DEFAULT_DATA_LEN_V2):
+		le_write_default_data_len_v2(cmd, evt);
 		break;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

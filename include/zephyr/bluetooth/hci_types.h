@@ -1657,6 +1657,33 @@ struct bt_hci_cp_le_set_data_len_v2 {
 	uint8_t  phys;
 } __packed;
 
+#define BT_HCI_OP_LE_READ_MAX_DATA_LEN_V2       BT_OP(BT_OGF_LE, 0x00B0) /* 0x20B0 */
+struct bt_hci_cp_le_read_max_data_len_v2 {
+	uint8_t  phy;
+} __packed;
+struct bt_hci_rp_le_read_max_data_len_v2 {
+	uint8_t  status;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint16_t max_rx_octets;
+	uint16_t max_rx_time;
+	uint8_t  max_tx_win;
+	uint8_t  max_rx_win;
+	uint16_t max_rx_octets_per_pkt;
+} __packed;
+
+#define BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN_V2   BT_OP(BT_OGF_LE, 0x00B1) /* 0x20B1 */
+struct bt_hci_cp_le_read_default_data_len_v2 {
+	uint8_t  phys;
+} __packed;
+
+#define BT_HCI_OP_LE_WRITE_DEFAULT_DATA_LEN_V2  BT_OP(BT_OGF_LE, 0x00B2) /* 0x20B2 */
+struct bt_hci_cp_le_write_default_data_len_v2 {
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint8_t  phys;
+} __packed;
+
 #define BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN      BT_OP(BT_OGF_LE, 0x0023) /* 0x2023 */
 struct bt_hci_rp_le_read_default_data_len {
 	uint8_t  status;

@@ -123,6 +123,10 @@ static void tx_lll_flush(void *param);
 static int empty_data_start_release(struct ll_conn *conn, struct node_tx *tx);
 #endif /* CONFIG_BT_CTLR_LLID_DATA_START_EMPTY */
 
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH) && defined(CONFIG_BT_CTLR_PHY_HDT)
+static void dle_hdt_local_trim(uint16_t *octets, uint16_t *time, uint16_t octets_max);
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH && CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_CONN_PARAM_REQ)
 /* Connection context pointer used as CPR mutex to serialize connection
  * parameter requests procedures across simultaneous connections so that
@@ -175,6 +179,11 @@ static uint8_t default_phy_rx;
 static uint8_t default_hdt_rates;
 static uint8_t default_hdt_mic_64;
 static uint8_t default_hdt_pkt_fmt;
+
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+static uint16_t default_hdt_tx_octets;
+static uint16_t default_hdt_tx_time;
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
@@ -796,6 +805,92 @@ void ll_length_max_get(uint16_t *max_tx_octets, uint16_t *max_tx_time,
 	*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, PHY);
 #undef PHY
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint8_t ll_length_default_v2_get(uint8_t phys, uint16_t *max_tx_octets, uint16_t *max_tx_time)
+{
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		ll_length_default_get(max_tx_octets, max_tx_time);
+	} else if (phys == PDU_LENGTH_PHY_S_HDT) {
+		*max_tx_octets = default_hdt_tx_octets;
+		*max_tx_time = default_hdt_tx_time;
+	} else {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	return 0;
+}
+
+uint8_t ll_length_default_v2_set(uint16_t max_tx_octets, uint16_t max_tx_time, uint8_t phys)
+{
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		return ll_length_default_set(max_tx_octets, max_tx_time);
+	}
+
+	if (phys != PDU_LENGTH_PHY_S_HDT) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PARAM_CHECK) &&
+	    (!IN_RANGE(max_tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) ||
+	     !IN_RANGE(max_tx_time, PDU_HDT_DLE_TIME_MIN, PDU_DC_PAYLOAD_TIME_MAX_CODED))) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	default_hdt_tx_octets = max_tx_octets;
+	default_hdt_tx_time = max_tx_time;
+
+	return 0;
+}
+
+uint8_t ll_length_max_v2_get(uint8_t phy, uint16_t *max_tx_octets, uint16_t *max_tx_time,
+			     uint16_t *max_rx_octets, uint16_t *max_rx_time, uint8_t *tx_win,
+			     uint8_t *rx_win, uint16_t *max_rx_octets_per_pkt)
+{
+	/* One payload per HDT packet */
+	*tx_win = 1U;
+	*rx_win = 1U;
+
+	switch (phy) {
+	case 0x00: /* Maximum across all PHYs */
+		ll_length_max_get(max_tx_octets, max_tx_time, max_rx_octets, max_rx_time);
+		break;
+
+	case 0x01: /* LE 1M */
+	case 0x02: /* LE 2M */
+		*max_tx_octets = LL_LENGTH_OCTETS_TX_MAX;
+		*max_rx_octets = LL_LENGTH_OCTETS_RX_MAX;
+		*max_tx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_TX_MAX, BIT(phy - 1U));
+		*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, BIT(phy - 1U));
+		break;
+
+#if defined(CONFIG_BT_CTLR_PHY_CODED)
+	case 0x03: /* LE Coded */
+		*max_tx_octets = LL_LENGTH_OCTETS_TX_MAX;
+		*max_rx_octets = LL_LENGTH_OCTETS_RX_MAX;
+		*max_tx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_TX_MAX, PHY_CODED);
+		*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, PHY_CODED);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_CODED */
+
+	case 0x05: /* LE HDT */
+		*max_tx_octets = UINT16_MAX;
+		*max_tx_time = UINT16_MAX;
+		dle_hdt_local_trim(max_tx_octets, max_tx_time, LL_LENGTH_OCTETS_TX_MAX);
+		*max_rx_octets = UINT16_MAX;
+		*max_rx_time = UINT16_MAX;
+		dle_hdt_local_trim(max_rx_octets, max_rx_time, LL_LENGTH_OCTETS_RX_MAX);
+		break;
+
+	default:
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	*max_rx_octets_per_pkt = *max_rx_octets * *rx_win;
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_PHY)
@@ -2357,6 +2452,11 @@ static int init_reset(void)
 	/* Initialize the DLE defaults */
 	default_tx_octets = PDU_DC_PAYLOAD_SIZE_MIN;
 	default_tx_time = PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, PHY_1M);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	default_hdt_tx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	default_hdt_tx_time = PDU_HDT_DLE_TIME_DFLT;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_PHY)
@@ -3612,8 +3712,8 @@ static void dle_hdt_init(struct ll_conn *conn)
 	uint16_t rx_octets = UINT16_MAX;
 	uint16_t rx_time = UINT16_MAX;
 
-	/* Locally supported maximum values */
-	ull_dle_hdt_local_tx_update(conn, UINT16_MAX, UINT16_MAX);
+	/* Host suggested Tx values, locally supported maximum Rx values */
+	ull_dle_hdt_local_tx_update(conn, default_hdt_tx_octets, default_hdt_tx_time);
 	dle_hdt_local_trim(&rx_octets, &rx_time, LL_LENGTH_OCTETS_RX_MAX);
 	lll->dle_hdt.local.max_rx_octets = rx_octets;
 	lll->dle_hdt.local.max_rx_time = rx_time;
