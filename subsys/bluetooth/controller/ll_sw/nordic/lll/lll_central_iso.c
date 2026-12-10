@@ -64,6 +64,10 @@ static void payload_count_flush(struct lll_conn_iso_stream *cis_lll);
 static void payload_count_flush_or_inc_on_close(struct lll_conn_iso_stream *cis_lll);
 static void payload_count_lazy_update(struct lll_conn_iso_stream *cis_lll, uint16_t lazy);
 static void iso_rx_data_lost(struct lll_conn_iso_stream *cis_lll);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t hdt_tx_ack_extra_get(const struct lll_conn_iso_stream *cis_lll);
+static void hdt_rx_extra_enqueue(struct lll_conn_iso_stream *cis_lll, uint32_t timestamp);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 static uint16_t next_cis_chan_remap_idx;
 static uint16_t next_cis_chan_prn_s;
@@ -1644,13 +1648,22 @@ static void isr_rx(void *param)
 
 		/* Tx ACK */
 		if ((pdu_rx->nesn != cis_lll->sn) && (cis_lll->tx.bn_curr <= cis_lll->tx.bn)) {
-			LLL_CIS_SN_INC(cis_lll);
-			cis_lll->tx.bn_curr++;
-			if ((cis_lll->tx.bn_curr > cis_lll->tx.bn) &&
-			    ((cis_lll->tx.payload_count / cis_lll->tx.bn) < cis_lll->event_count)) {
-				cis_lll->tx.payload_count += cis_lll->tx.bn;
-				cis_lll->tx.bn_curr = 1U;
-			}
+			uint8_t ack_cnt = 1U;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			ack_cnt += hdt_tx_ack_extra_get(cis_lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+			do {
+				LLL_CIS_SN_INC(cis_lll);
+				cis_lll->tx.bn_curr++;
+				if ((cis_lll->tx.bn_curr > cis_lll->tx.bn) &&
+				    ((cis_lll->tx.payload_count / cis_lll->tx.bn) <
+				     cis_lll->event_count)) {
+					cis_lll->tx.payload_count += cis_lll->tx.bn;
+					cis_lll->tx.bn_curr = 1U;
+				}
+			} while (--ack_cnt != 0U);
 
 			/* TODO: Implement early Tx Ack. Currently Tx Ack
 			 *       generated as stale Tx Ack when payload count
@@ -1730,6 +1743,12 @@ static void isr_rx(void *param)
 				cis_lll->rx.payload_count += cis_lll->rx.bn;
 				cis_lll->rx.bn_curr = 1U;
 			}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			if (cis_lll->rx.phy == PHY_HDT) {
+				hdt_rx_extra_enqueue(cis_lll, iso_meta->timestamp);
+			}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 			/* Need to be acked */
 			ack_pending = 1U;
@@ -2227,6 +2246,62 @@ static void iso_rx_data_lost(struct lll_conn_iso_stream *cis_lll)
 	iso_rx_put(node_rx->hdr.link, node_rx);
 	iso_rx_sched();
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Payloads acknowledged in addition to the first one, by a packet received in
+ * response to a packet format 1 packet, limited to the current CIS event.
+ */
+static uint8_t hdt_tx_ack_extra_get(const struct lll_conn_iso_stream *cis_lll)
+{
+	if (cis_lll->rx.phy != PHY_HDT) {
+		return 0U;
+	}
+
+	return MIN(lll_hdt_cis_ack_extra_get(), cis_lll->tx.bn - cis_lll->tx.bn_curr);
+}
+
+/* Enqueue the new payloads that follow the first one in a received packet
+ * format 1 packet, payloads of the current CIS event with an Rx buffer each.
+ */
+static void hdt_rx_extra_enqueue(struct lll_conn_iso_stream *cis_lll, uint32_t timestamp)
+{
+	const uint8_t extra = lll_hdt_cis_rx_extra_get();
+
+	for (uint8_t i = 1U; i <= extra; i++) {
+		struct node_rx_iso_meta *iso_meta;
+		struct node_rx_pdu *node_rx;
+
+		/* Next payload in a new CIS event, or no Rx buffer */
+		if ((cis_lll->rx.bn_curr == 1U) || (cis_lll->rx.bn_curr > cis_lll->rx.bn) ||
+		    (ull_iso_pdu_rx_alloc_peek(2U) == NULL)) {
+			break;
+		}
+
+		node_rx = ull_iso_pdu_rx_alloc_peek(1U);
+		lll_hdt_cis_rx_extra_copy(i, (void *)node_rx->pdu);
+
+		LLL_CIS_NESN_INC(cis_lll);
+
+		node_rx->hdr.type = NODE_RX_TYPE_ISO_PDU;
+		node_rx->hdr.handle = cis_lll->handle;
+		iso_meta = &node_rx->rx_iso_meta;
+		iso_meta->payload_number = cis_lll->rx.payload_count + cis_lll->rx.bn_curr - 1U;
+		iso_meta->timestamp = timestamp;
+		iso_meta->status = 0U;
+
+		ull_iso_pdu_rx_alloc();
+		iso_rx_put(node_rx->hdr.link, node_rx);
+		iso_rx_sched();
+
+		cis_lll->rx.bn_curr++;
+		if ((cis_lll->rx.bn_curr > cis_lll->rx.bn) &&
+		    ((cis_lll->rx.payload_count / cis_lll->rx.bn) < cis_lll->event_count)) {
+			cis_lll->rx.payload_count += cis_lll->rx.bn;
+			cis_lll->rx.bn_curr = 1U;
+		}
+	}
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 static void payload_count_flush(struct lll_conn_iso_stream *cis_lll)
 {
