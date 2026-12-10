@@ -121,14 +121,15 @@ are handled as a CRC error.
 
 ### M8: Feature and parameter exchange
 - [x] M8a: Feature Page Exchange (`LL_FEATURE_EXT_REQ/RSP`, opcodes
-      0x2B/0x2C) under `BT_CTLR_EXT_FEAT_SET`; bit 63 on page 0, HDT bit 77
-      on page 1. The Central runs Feature Exchange and page 1 before an HDT
-      PHY update or HDT CIS and requires the peer HDT bit.
-      `LL_UNKNOWN_RSP` marks page 1 as empty. Limitation: a
-      Peripheral-initiated HDT PHY update succeeds only if the Central
-      already has page 1.
-- [ ] HCI LE Read All Local Supported Features / LE Read All Remote
-      Features (optional; Host already has `BT_LE_EXTENDED_FEAT_SET`)
+      0x2B/0x2C) under `BT_CTLR_EXTENDED_FEAT_SET`; bit 63 on page 0, HDT
+      bit 77 on page 1. Either role runs Feature Exchange and page 1 before
+      an HDT PHY update or HDT CIS and requires the peer HDT bit; page 1
+      carried in a received `LL_FEATURE_EXT_REQ` is stored too, so a
+      Peripheral-initiated HDT PHY update finds page 1 known at the Central.
+      `LL_UNKNOWN_RSP` marks page 1 as empty.
+- [x] HCI LE Read All Local Supported Features / LE Read All Remote
+      Features (0x0087/0x0088, supported commands octet 47 bits 2..3),
+      pages 0..1 reported
 - [x] M8b: `HCI_LE_Set_HDT_Default_Parameters` (0x00BC, supported
       commands octet 50 bits 5..7 bit 1), per-connection HDT preferences from
       `HCI_LE_Set_PHY` PHY_Options bits 2..9, HDT Configuration Exchange
@@ -144,8 +145,11 @@ are handled as a CRC error.
       Local HDT octets are capped at the emulated 242 (spec minimum for
       Max_TX/RX_Octets on HDT is 256). Verified on bsim: both sides reach
       eff 242 octets / 1064 us.
-- [ ] HCI LE Read Maximum / Read Suggested Default / Write Suggested
+- [x] HCI LE Read Maximum / Read Suggested Default / Write Suggested
       Default Data Length [v2] (optional, octet 50 bits 5..7 bits 5..7)
+- [x] Verified: LLCP unit tests (feature_exchange, unsupported, invalid,
+      collision, phy_update, data_length_update, hci, cis_create: 122
+      cases), throughput HDT bsim 644160 bps, CIS HDT bsim
 
 ### M9: Packet formats and rates
 - [ ] PF0 Extended Header (length, NPI, Stop, Link Quality)
@@ -175,7 +179,3 @@ are handled as a CRC error.
 message sequence charts (HCI and LL PDUs), packet format and coverage, CPU
 timing against TX/RX, PDU timeline, measured throughput and milestones. Regenerate with `python3 hdt/slides/make_slides.py` (needs
 python-pptx; PDF via LibreOffice).
-
-- [x] Optional: HCI LE Read All Local/Remote Features (0x0087/0x0088, supported commands
-  octet 47 bits 2..3) under BT_CTLR_EXTENDED_FEAT_SET (selected by HDT). Only pages 0..1
-  are reported. Pending: unit tests, CIS bsim, slides refresh.
