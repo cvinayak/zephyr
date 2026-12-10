@@ -17,8 +17,9 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
    peripheral_gatt_write samples) runs with the connection on the LE HDT PHY.
 2. CIS on the LE HDT PHY, for LE Audio.
 
-The LE HDT PHY is emulated on air by the nRF 2M radio mode, for every HDT
-rate (no SoC with HDT radio registers yet). Everything above the radio mode
+The LE HDT PHY is emulated on air by the nRF 2M radio mode for HDT2, and
+by the Nordic proprietary 4M radio mode for HDT3 and faster rates when
+`CONFIG_BT_CTLR_PHY_4M` is enabled (no SoC with HDT radio registers yet). Everything above the radio mode
 (HCI, LLCP, packet format, acknowledgment scheme, CRCs) follows Core v7.0.
 
 ## Scope decisions
@@ -156,8 +157,11 @@ are handled as a CRC error.
 - [ ] PF0 Rx Portion
 - [ ] Packet format 1: blocks, Tx/Rx Portions, PHY INT
 - [ ] Payload window 2..4 (ACL and CIS)
-- [ ] HDT3/HDT4/HDT6/HDT7.5 rate selection (still 2M on air), Link Quality
-      Feedback (`LL_HDT_LQF_REPORTING_IND`)
+- [ ] HDT3/HDT4/HDT6/HDT7.5 rate selection, Link Quality Feedback
+      (`LL_HDT_LQF_REPORTING_IND`)
+- [ ] HDT3 and faster on air with the Nordic proprietary 4M radio mode
+      (HDT2 stays on 2M); timing, tIFS and scheduling use the radio mode in
+      use for the selected rate
 
 ### M10: Encryption
 - [ ] Encryption Key Schedule (prerequisite for compliant HDT), MIC 64/128,
@@ -166,6 +170,30 @@ are handled as a CRC error.
 ### M11: Remaining HCI and ISO
 - [ ] `HCI_LE_Set_CIG_Parameters` [v2], `HCI_LE_CIS_Established` [v3]
 - [ ] BIS and Sync on HDT, HDT test mode commands
+
+## Rebase on github_bt_ctlr_next
+
+The series is rebased on `github_bt_ctlr_next`. HDT coexists with the
+upstream Frame Space Update, Connection Subrating, Shorter Connection
+Intervals and Nordic proprietary 4M PHY:
+
+- `PHY_4M` is BIT(3), `PHY_HDT` is BIT(4); PHY Update prefers HDT, then 4M,
+  then 2M.
+- Feature page 1 is `ll_feat_ext_get() | LL_FEAT_PAGE1` (the host
+  controlled bits plus the HDT bits), under
+  `CONFIG_BT_CTLR_EXTENDED_FEAT_SET`.
+
+Status after the rebase: CIS HDT bsim passes, baseline throughput passes
+(780800 bps). The HDT throughput bsim fails: both variants get a supervision
+timeout about 0.7 s after the connection update to 8.75 ms, and the HDT
+entries of the PHY list are not reached before the countdown ends. This
+also happens on plain `github_bt_ctlr_next`; the baseline variant still
+passes because it ends on 2M. Bisected to commit 6d19f72f926 ("Bluetooth:
+Controller: Update Peripheral role for defer lock step"): after one missed
+event the Peripheral keeps `latency_bust` and listens only every
+`latency_bust + 1` events. With the bust used once, Central and Peripheral
+still skip 3 of every 4 events each (ticker lazy 3) on disjoint events
+(Central 4n+2, Peripheral 4n+1) and never meet.
 
 ## Test budget
 
