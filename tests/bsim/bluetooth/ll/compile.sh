@@ -55,6 +55,14 @@ app=tests/bsim/bluetooth/ll/edtt/gatt_test_app \
 
 app=tests/bsim/bluetooth/ll/multiple_id compile
 
+app=tests/bsim/bluetooth/ll/bsim_lll/advertiser snippet=bt-ll-bsim \
+  cmake_extra_args=-DCONFIG_BT_CTLR_TEST=y compile
+app=tests/bsim/bluetooth/ll/bsim_lll/advertiser \
+  exe_name=bs_${BOARD_TS}_tests_bsim_bluetooth_ll_bsim_lll_advertiser_prj_conf_nordic_lll compile
+app=tests/bsim/bluetooth/ll/bsim_lll/scanner compile
+app=tests/bsim/bluetooth/ll/bsim_lll/scanner snippet=bt-ll-bsim \
+  exe_name=bs_${BOARD_TS}_tests_bsim_bluetooth_ll_bsim_lll_scanner_prj_conf_bsim_lll compile
+
 app=tests/bsim/bluetooth/ll/throughput compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-no_phy_update.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-notify.conf compile
