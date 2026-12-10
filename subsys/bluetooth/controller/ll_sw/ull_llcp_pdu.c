@@ -1135,6 +1135,80 @@ void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *p
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+/*
+ * Feature Page Exchange Procedure Helpers
+ */
+static void feature_ext_encode(uint8_t page, uint8_t *max_page, uint8_t *page_out,
+			       uint8_t *features)
+{
+	*max_page = LL_FEAT_MAX_PAGE;
+	*page_out = page;
+
+	(void)memset(features, 0x00, PDU_FEATURE_PAGE_SIZE);
+	if (page == 1U) {
+		sys_put_le64(ll_feat_ext_get() | LL_FEAT_PAGE1, features);
+	}
+}
+
+static void feature_ext_decode(struct ll_conn *conn, uint8_t max_page, uint8_t page,
+			       const uint8_t *features)
+{
+	conn->llcp.fpe.max_page = max_page;
+
+	if (page == 1U) {
+		conn->llcp.fpe.features_peer = sys_get_le64(features);
+		conn->llcp.fpe.valid = 1U;
+	}
+}
+
+void llcp_pdu_encode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_req *p = &pdu->llctrl.feature_ext_req;
+
+	ARG_UNUSED(conn);
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(feature_ext_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ;
+	feature_ext_encode(ctx->data.fpe.page, &p->max_page, &p->page, p->features);
+}
+
+void llcp_pdu_encode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_rsp *p = &pdu->llctrl.feature_ext_rsp;
+
+	ARG_UNUSED(conn);
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(feature_ext_rsp);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
+	feature_ext_encode(ctx->data.fpe.page, &p->max_page, &p->page, p->features);
+}
+
+void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_req *p = &pdu->llctrl.feature_ext_req;
+
+	ctx->data.fpe.page = p->page;
+	feature_ext_decode(conn, p->max_page, p->page, p->features);
+}
+
+void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_rsp *p = &pdu->llctrl.feature_ext_rsp;
+
+	/* Response for a different page than requested is ignored */
+	if (p->page == ctx->data.fpe.page) {
+		feature_ext_decode(conn, p->max_page, p->page, p->features);
+	}
+}
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 /*
  * Periodic Adv Sync Transfer Procedure Helpers
  */

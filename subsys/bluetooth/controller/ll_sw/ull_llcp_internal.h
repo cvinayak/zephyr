@@ -33,6 +33,7 @@ enum llcp_proc {
 	PROC_FRAME_SPACE,
 	PROC_SUBRATE_UPDATE,
 	PROC_CONN_RATE,
+	PROC_FEATURE_PAGE_EXCHANGE,
 	/* A helper enum entry, to use in pause procedure context */
 	PROC_NONE = 0x0,
 };
@@ -343,6 +344,13 @@ struct proc_ctx {
 			uint8_t error_code;
 		} sca_update;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+		/* Feature Page Exchange */
+		struct {
+			uint8_t page;
+		} fpe;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER) || defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 		struct {
@@ -885,6 +893,20 @@ void llcp_pdu_decode_clock_accuracy_req(struct proc_ctx *ctx, struct pdu_data *p
 void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *pdu);
 
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+/*
+ * Feature Page Exchange Procedure Helper
+ */
+void llcp_pdu_encode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_encode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 /*

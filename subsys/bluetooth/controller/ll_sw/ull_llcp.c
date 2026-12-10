@@ -702,6 +702,43 @@ uint8_t ull_cp_feature_exchange(struct ll_conn *conn, uint8_t host_initiated)
 }
 #endif /* CONFIG_BT_CENTRAL || CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page)
+{
+	struct proc_ctx *ctx;
+
+	ctx = llcp_create_local_procedure(PROC_FEATURE_PAGE_EXCHANGE);
+	if (!ctx) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	ctx->data.fpe.page = page;
+
+	llcp_lr_enqueue(conn, ctx);
+
+	return BT_HCI_ERR_SUCCESS;
+}
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Learn the peer feature page 1 before a procedure that uses the LE HDT PHY.
+ * Local procedures run in order, hence the queued exchanges complete first.
+ */
+static uint8_t hdt_feature_page_exchange(struct ll_conn *conn)
+{
+	if (conn->llcp.fpe.valid != 0U) {
+		return BT_HCI_ERR_SUCCESS;
+	}
+
+	if ((conn->llcp.fex.valid == 0U) &&
+	    (ull_cp_feature_exchange(conn, 0U) != BT_HCI_ERR_SUCCESS)) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	return ull_cp_feature_page_exchange(conn, 1U);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 uint8_t ull_cp_version_exchange(struct ll_conn *conn)
 {
 	struct proc_ctx *ctx;
@@ -795,6 +832,13 @@ uint8_t ull_cp_phy_update(struct ll_conn *conn, uint8_t tx, uint8_t flags, uint8
 {
 	struct proc_ctx *ctx;
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((((tx | rx) & PHY_HDT) != 0U) &&
+	    (hdt_feature_page_exchange(conn) != BT_HCI_ERR_SUCCESS)) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	ctx = llcp_create_local_procedure(PROC_PHY_UPDATE);
 	if (!ctx) {
 		return BT_HCI_ERR_CMD_DISALLOWED;
@@ -867,6 +911,13 @@ uint8_t ull_cp_cis_create(struct ll_conn *conn, struct ll_conn_iso_stream *cis)
 			return BT_HCI_ERR_CMD_DISALLOWED;
 		}
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (((cis->lll.tx.phy == PHY_HDT) || (cis->lll.rx.phy == PHY_HDT)) &&
+	    (hdt_feature_page_exchange(conn) != BT_HCI_ERR_SUCCESS)) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	ctx = llcp_create_local_procedure(PROC_CIS_CREATE);
 	if (!ctx) {
@@ -2040,6 +2091,18 @@ static bool pdu_validate_clock_accuracy_rsp(struct pdu_data *pdu)
 	return VALIDATE_PDU_LEN(pdu, clock_accuracy_rsp);
 }
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+static bool pdu_validate_feature_ext_req(struct pdu_data *pdu)
+{
+	return VALIDATE_PDU_LEN(pdu, feature_ext_req);
+}
+
+static bool pdu_validate_feature_ext_rsp(struct pdu_data *pdu)
+{
+	return VALIDATE_PDU_LEN(pdu, feature_ext_rsp);
+}
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 static bool pdu_validate_periodic_sync_ind(struct pdu_data *pdu)
 {
@@ -2158,6 +2221,10 @@ static const struct pdu_validate pdu_validate[] = {
 	[PDU_DATA_LLCTRL_TYPE_CONN_RATE_REQ] = { pdu_validate_conn_rate_req },
 	[PDU_DATA_LLCTRL_TYPE_CONN_RATE_IND] = { pdu_validate_conn_rate_ind },
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ] = { pdu_validate_feature_ext_req },
+	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP] = { pdu_validate_feature_ext_rsp },
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 };
 
 static bool pdu_is_valid(struct pdu_data *pdu)

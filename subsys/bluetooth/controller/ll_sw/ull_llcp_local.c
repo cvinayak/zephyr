@@ -367,6 +367,11 @@ void llcp_lr_rx(struct ll_conn *conn, struct proc_ctx *ctx, memq_link_t *link,
 		llcp_lp_conn_rate_rx(conn, ctx, rx);
 		break;
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_lp_comm_rx(conn, ctx, rx);
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -531,6 +536,11 @@ static void lr_act_run(struct ll_conn *conn)
 		llcp_lp_comm_run(conn, ctx, NULL);
 		break;
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_REQ */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_lp_comm_run(conn, ctx, NULL);
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 	case PROC_PERIODIC_SYNC:
 		llcp_lp_past_run(conn, ctx, NULL);

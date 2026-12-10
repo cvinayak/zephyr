@@ -614,6 +614,8 @@ enum pdu_data_llctrl_type {
 	PDU_DATA_LLCTRL_TYPE_CIS_TERMINATE_IND = 0x22,
 	PDU_DATA_LLCTRL_TYPE_SUBRATE_REQ = 0x26,
 	PDU_DATA_LLCTRL_TYPE_SUBRATE_IND = 0x27,
+	PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ = 0x2B,
+	PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP = 0x2C,
 	PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ = 0x3B,
 	PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP = 0x3C,
 	PDU_DATA_LLCTRL_TYPE_CONN_RATE_REQ = 0x3E,
@@ -845,6 +847,23 @@ struct pdu_data_llctrl_phy_upd_ind_v2 {
 	uint16_t instant;
 	uint8_t  addr[PDU_HPA_SIZE];
 	uint8_t  flags;
+} __packed;
+
+/* LL_FEATURE_EXT_REQ and LL_FEATURE_EXT_RSP */
+#define PDU_FEATURE_PAGE_SIZE   24U
+#define PDU_FEATURE_PAGE_MIN    0x01U
+#define PDU_FEATURE_PAGE_MAX    0x0AU
+
+struct pdu_data_llctrl_feature_ext_req {
+	uint8_t max_page;
+	uint8_t page;
+	uint8_t features[PDU_FEATURE_PAGE_SIZE];
+} __packed;
+
+struct pdu_data_llctrl_feature_ext_rsp {
+	uint8_t max_page;
+	uint8_t page;
+	uint8_t features[PDU_FEATURE_PAGE_SIZE];
 } __packed;
 
 struct pdu_data_llctrl_hdt_config_req {
@@ -1090,10 +1109,6 @@ struct pdu_data_llctrl {
 		struct pdu_data_llctrl_cte_rsp cte_rsp;
 		struct pdu_data_llctrl_clock_accuracy_req clock_accuracy_req;
 		struct pdu_data_llctrl_clock_accuracy_rsp clock_accuracy_rsp;
-#if defined(CONFIG_BT_CTLR_CONN_ISO)
-		struct pdu_data_llctrl_cis_req cis_req;
-#endif /* CONFIG_BT_CTLR_CONN_ISO */
-		struct pdu_data_llctrl_cis_req_v2 cis_req_v2;
 		struct pdu_data_llctrl_cis_rsp cis_rsp;
 		struct pdu_data_llctrl_cis_ind cis_ind;
 		struct pdu_data_llctrl_cis_ind_v2 cis_ind_v2;
@@ -1105,6 +1120,16 @@ struct pdu_data_llctrl {
 		struct pdu_data_llctrl_conn_rate_ind conn_rate_ind;
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 		/* Larger than conn_param_rsp: only with their feature, as they size the maximum */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+		struct pdu_data_llctrl_feature_ext_req feature_ext_req;
+		struct pdu_data_llctrl_feature_ext_rsp feature_ext_rsp;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+		struct pdu_data_llctrl_cis_req cis_req;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		struct pdu_data_llctrl_cis_req_v2 cis_req_v2;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+#endif /* CONFIG_BT_CTLR_CONN_ISO */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER) || defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 		struct pdu_data_llctrl_periodic_sync_ind periodic_sync_ind;
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER || CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER */

@@ -255,6 +255,12 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_CLOCK_ACCURACY_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_pdu_encode_feature_ext_req(conn, ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -512,6 +518,15 @@ static void lp_comm_terminate_invalid_pdu(struct ll_conn *conn, struct proc_ctx 
 	ctx->state = LP_COMMON_STATE_IDLE;
 }
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+static void lp_comm_fpe_none(struct ll_conn *conn)
+{
+	conn->llcp.fpe.features_peer = 0U;
+	conn->llcp.fpe.max_page = 0U;
+	conn->llcp.fpe.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t evt, void *param)
 {
 	switch (ctx->proc) {
@@ -705,6 +720,25 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		switch (ctx->response_opcode) {
+		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+			/* Peer does not support Feature Page Exchange, its feature page 1 is 0 */
+			feature_unmask_features(conn, LL_FEAT_BIT_EXT_FEAT_SET);
+			lp_comm_fpe_none(conn);
+			__fallthrough;
+		case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
+		case PDU_DATA_LLCTRL_TYPE_UNUSED:
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		default:
+			/* Illegal response opcode */
+			lp_comm_terminate_invalid_pdu(conn, ctx);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -844,6 +878,24 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		lp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		if (conn->llcp.fpe.valid ||
+		    (conn->llcp.fex.valid &&
+		     !(conn->llcp.fex.features_peer & LL_FEAT_BIT_EXT_FEAT_SET))) {
+			/* Feature page already known, or the peer does not support the
+			 * Feature Page Exchange procedure, complete without sending a request.
+			 */
+			if (!conn->llcp.fpe.valid) {
+				lp_comm_fpe_none(conn);
+			}
+			ctx->response_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+			lp_comm_complete(conn, ctx, evt, param);
+		} else {
+			lp_comm_tx_proxy(conn, ctx, false);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -971,6 +1023,11 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_rsp(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
+		llcp_pdu_decode_feature_ext_rsp(conn, ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
 		llcp_pdu_decode_reject_ext_ind(ctx, pdu);
 		break;
@@ -1195,6 +1252,11 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_req(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ:
+		llcp_pdu_decode_feature_ext_req(conn, ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown opcode */
 		LL_ASSERT_DBG(0);
@@ -1288,6 +1350,12 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_pdu_encode_feature_ext_rsp(conn, ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -1484,6 +1552,12 @@ static void rp_comm_send_rsp(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		rp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		/* Always respond on remote feature page exchange */
+		rp_comm_tx_proxy(conn, ctx, true);
+		break;
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);

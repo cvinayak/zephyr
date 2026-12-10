@@ -184,7 +184,7 @@ static void pu_prep_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 	uint8_t phys_tx = ctx->data.pu.tx;
 	uint8_t phys_rx = ctx->data.pu.rx;
 
-	if (!pu_hdt_allowed(conn)) {
+	if (!pu_hdt_allowed(conn) || !feature_peer_hdt(conn)) {
 		phys_tx &= ~PHY_HDT;
 		phys_rx &= ~PHY_HDT;
 	}

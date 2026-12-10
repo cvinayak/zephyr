@@ -957,6 +957,16 @@ static void lp_cc_initial_checks(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->data.cis_create.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
 	}
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* The peer feature page 1 is known when CIS create on the LE HDT PHY
+	 * starts, the peer shall support the LE HDT PHY.
+	 */
+	if (((ctx->data.cis_create.c_phy == PHY_HDT) ||
+	     (ctx->data.cis_create.p_phy == PHY_HDT)) && !feature_peer_hdt(conn)) {
+		ctx->data.cis_create.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (ctx->data.cis_create.error != BT_HCI_ERR_SUCCESS) {
 		/* Error encountered while waiting in queue or for node, complete procedure */
 		lp_cc_complete(conn, ctx);

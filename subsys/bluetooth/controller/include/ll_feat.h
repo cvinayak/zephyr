@@ -31,6 +31,12 @@
 #define LL_FEAT_BIT_PER_INIT_FEAT_XCHG 0
 #endif /* !CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#define LL_FEAT_BIT_EXT_FEAT_SET BIT64(BT_LE_FEAT_BIT_EXTENDED_FEAT_SET)
+#else /* !CONFIG_BT_CTLR_EXT_FEAT_SET */
+#define LL_FEAT_BIT_EXT_FEAT_SET 0
+#endif /* !CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 #if defined(CONFIG_BT_CTLR_LE_PING)
 #define LL_FEAT_BIT_PING BIT64(BT_LE_FEAT_BIT_PING)
 #else /* !CONFIG_BT_CTLR_LE_PING */
@@ -253,13 +259,13 @@
 #endif /* !CONFIG_BT_CTLR_SUBRATING */
 
 /* All defined feature bits */
-#define LL_FEAT_BIT_MASK         0xFFFFFFFFFFULL
+#define LL_FEAT_BIT_MASK         (0xFFFFFFFFFFULL | LL_FEAT_BIT_EXT_FEAT_SET)
 
 /*
  * LL_FEAT_BIT_MASK_VALID is defined as per
  * Core Spec V5.3 Volume 6, Part B, chapter 4.6
  */
-#define LL_FEAT_BIT_MASK_VALID   0xEFF787CF2FULL
+#define LL_FEAT_BIT_MASK_VALID   (0xEFF787CF2FULL | LL_FEAT_BIT_EXT_FEAT_SET)
 
 /* Mask to filter away octet 0 for feature exchange */
 #define LL_FEAT_FILTER_OCTET0    (LL_FEAT_BIT_MASK & ~0xFFULL)
@@ -296,7 +302,25 @@
 				  LL_FEAT_BIT_PERIODIC_ADI_SUPPORT | \
 				  LL_FEAT_BIT_SYNC_TRANSFER_RECEIVER | \
 				  LL_FEAT_BIT_SYNC_TRANSFER_SENDER | \
-				  LL_FEAT_BIT_CONN_SUBRATING)
+				  LL_FEAT_BIT_CONN_SUBRATING | \
+				  LL_FEAT_BIT_EXT_FEAT_SET)
+
+/* Feature page 1, feature bits 64 to 255, bit positions relative to bit 64 */
+#define LL_FEAT_PAGE1_BIT(bit)   BIT64((bit) - 64U)
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LL_FEAT_PAGE1_BIT_HDT    LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LL_FEAT_PAGE1_BIT_HDT    0
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+/* Feature page 1 bits 64 to 127 of this controller, bits 128 to 255 are 0, host controlled
+ * bits are added by ll_feat_ext_get()
+ */
+#define LL_FEAT_PAGE1            (LL_FEAT_EXT | LL_FEAT_PAGE1_BIT_HDT)
+
+/* Highest feature page with at least one bit set */
+#define LL_FEAT_MAX_PAGE         ((LL_FEAT_PAGE1 != 0U) ? 1U : 0U)
 
 /* Connected Isochronous Stream (Host Support) bit is controlled by host */
 #if defined(CONFIG_BT_CTLR_CONN_ISO)
