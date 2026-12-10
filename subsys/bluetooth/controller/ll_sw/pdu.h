@@ -262,6 +262,8 @@
 #define PDU_HDT_CRC_SIZE       4U
 #define PDU_HDT_OVERHEAD_SIZE  (PDU_HDT_CTRL_HDR_SIZE + PDU_HDT_INIT_SIZE + \
 				PDU_HDT_CRC_SIZE)
+/* Radio packet length field is 8-bit, limiting the emulated payload */
+#define PDU_HDT_EMU_PAYLOAD_SIZE_MAX (UINT8_MAX - PDU_HDT_OVERHEAD_SIZE)
 #define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? PHY_2M : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)

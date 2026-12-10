@@ -11,6 +11,8 @@
 #include <zephyr/toolchain.h>
 #include <soc.h>
 
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
 #include "hal/cpu.h"
@@ -57,6 +59,11 @@ static void isr_tx_deferred_set(void *param);
 
 static void empty_tx_init(void);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void hdt_tx_pkt_build(struct lll_conn *lll, const struct pdu_data *pdu);
+static bool hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready,
 				    uint8_t packet_status);
@@ -94,6 +101,51 @@ static uint8_t has_nonempty_pdu;
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 static uint8_t mic_state;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* LE HDT PHY packets are emulated using the LE 2M PHY radio mode. The radio
+ * packet buffer has the nRF S0, LENGTH and S1 placeholder octets, followed by
+ * the Control Header, the Initial Portion, the payload and the CRC-32.
+ */
+#define HDT_PKT_RADIO_HDR_SIZE 3U
+#define HDT_PKT_SIZE_MAX       (HDT_PKT_RADIO_HDR_SIZE + UINT8_MAX)
+
+/* Control Header field bit positions, transmitted least significant bit first */
+#define HDT_CH_HPA_A_MASK      BIT_MASK(16U)
+#define HDT_CH_NESN_POS        16U
+#define HDT_CH_NESN_MASK       BIT_MASK(3U)
+#define HDT_CH_RI_POS          20U
+#define HDT_CH_RI_MASK         BIT_MASK(3U)
+#define HDT_CH_PDU_CTRL_POS    24U
+#define HDT_CH_PDU_CTRL_MASK   BIT_MASK(9U)
+#define HDT_CH_HEC_C_POS       33U
+#define HDT_CH_HEC_C_MASK      BIT_MASK(24U)
+
+#define HDT_RI_SHORT           0U
+#define HDT_RI_2M              1U
+
+/* PDU Control field MD bit in the short format */
+#define HDT_PDU_CTRL_MD        BIT(0)
+
+/* Initial Portion fields for ACL packets */
+#define HDT_INIT_XHP           BIT(0)
+#define HDT_INIT_RXPP          BIT(1)
+#define HDT_INIT_MD_POS        2U
+#define HDT_INIT_SN_POS        3U
+#define HDT_INIT_SN_MASK       BIT_MASK(3U)
+#define HDT_INIT_LLID_POS      6U
+
+/* Reflected polynomial x^24 + x^10 + x^9 + x^6 + x^4 + x^3 + x + 1 */
+#define HDT_HEC_C_POLY_REFLECTED 0xDA6000U
+
+static uint8_t MALIGN(4) hdt_tx_pkt[HDT_PKT_SIZE_MAX];
+static uint8_t MALIGN(4) hdt_rx_pkt[HDT_PKT_SIZE_MAX];
+
+/* Received NESN and SN fields, and whether short format was received */
+static uint8_t hdt_rx_nesn;
+static uint8_t hdt_rx_sn;
+static bool hdt_rx_short;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_FORCE_MD_COUNT) && \
 	(CONFIG_BT_CTLR_FORCE_MD_COUNT > 0)
@@ -441,6 +493,13 @@ void lll_conn_isr_rx(void *param)
 	LL_ASSERT_DBG(node_rx);
 
 	pdu_data_rx = (void *)node_rx->pdu;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (crc_ok && (lll->phy_rx == PHY_HDT)) {
+		/* Check HPA-A, HEC-C and CRC-32, and convert to Data PDU */
+		crc_ok = hdt_rx_pkt_parse(lll, pdu_data_rx) ? 1U : 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (crc_ok) {
 		uint32_t err;
@@ -1000,6 +1059,16 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 	radio_phy_set(phy, PHY_FLAGS_S8);
 
 	if (0) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if (phy == PHY_HDT) {
+		hdt_rx_pkt[1] = 0U;
+
+		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
+				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_DC, PHY_GFSK(phy),
+							 RADIO_PKT_CONF_CTE_DISABLED));
+
+		radio_pkt_rx_set(hdt_rx_pkt);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (lll->enc_rx) {
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, (max_rx_octets + PDU_MIC_SIZE),
@@ -1053,6 +1122,20 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 #endif /* !CONFIG_BT_CTLR_PHY */
 
 	radio_phy_set(phy, flags);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy == PHY_HDT) {
+		hdt_tx_pkt_build(lll, pdu_data_tx);
+
+		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
+				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_DC, PHY_GFSK(phy),
+							 RADIO_PKT_CONF_CTE_DISABLED));
+
+		radio_pkt_tx_set(hdt_tx_pkt);
+
+		return;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
 	if (pdu_data_tx->cp) {
@@ -1284,8 +1367,38 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 #error "Undefined HAL_RADIO_PDU_LEN_MAX."
 #endif
 
+	bool is_ack;
+	bool is_new;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->phy_rx == PHY_HDT) {
+		/* Payload window size of 1, NESN acknowledges the current
+		 * payload when it equals CurrentPayloadNumber + 1.
+		 */
+		is_ack = (hdt_rx_nesn == ((lll->hdt.sn + 1U) & HDT_CH_NESN_MASK));
+		is_new = !hdt_rx_short && (hdt_rx_sn == lll->hdt.nesn);
+
+		/* Short format transmitted has no payload to be acknowledged */
+		if (!is_ack && (lll->empty != 0U)) {
+			struct pdu_data *pdu_data_tx;
+
+			lll->empty = 0U;
+
+			pdu_data_tx = (void *)radio_pkt_empty_get();
+			if (IS_ENABLED(CONFIG_BT_CENTRAL) && !lll->role &&
+			    !pdu_data_rx->md) {
+				*is_done = !pdu_data_tx->md;
+			}
+		}
+	} else
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	{
+		is_ack = (pdu_data_rx->nesn != lll->sn);
+		is_new = (pdu_data_rx->sn == lll->nesn);
+	}
+
 	/* Ack for tx-ed data */
-	if (pdu_data_rx->nesn != lll->sn) {
+	if (is_ack) {
 		struct pdu_data *pdu_data_tx;
 		struct node_tx *tx;
 		memq_link_t *link;
@@ -1299,6 +1412,10 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 		/* Increment sequence number */
 		lll->sn++;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lll->hdt.sn++;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_PERIPHERAL)
 		/* First ack (and redundantly any other ack) enable use of
@@ -1374,13 +1491,17 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 	}
 
 	/* process received data */
-	if ((pdu_data_rx->sn == lll->nesn) &&
+	if (is_new &&
 	    /* check so that we will NEVER use the rx buffer reserved for empty
 	     * packet and internal control enqueue
 	     */
 	    (ull_pdu_rx_alloc_peek(3) != 0)) {
 		/* Increment next expected serial number */
 		lll->nesn++;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lll->hdt.nesn++;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (pdu_data_rx->len != 0) {
 #if defined(CONFIG_BT_CTLR_LE_ENC)
@@ -1483,6 +1604,186 @@ static void empty_tx_init(void)
 	 * not modified at runtime.
 	 */
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint32_t hdt_bit_reverse(uint32_t value, uint8_t bits)
+{
+	uint32_t result = 0U;
+
+	for (uint8_t i = 0U; i < bits; i++) {
+		if ((value & BIT(i)) != 0U) {
+			result |= BIT(bits - 1U - i);
+		}
+	}
+
+	return result;
+}
+
+static uint32_t hdt_hec_c_calc(uint64_t ch, const uint8_t *hpa)
+{
+	uint32_t state;
+
+	/* Shift register position b preset with bit b of the HPA. The
+	 * register is kept bit reversed so that it shifts right and its
+	 * least significant bit (position 23) is transmitted first.
+	 */
+	state = hdt_bit_reverse(sys_get_le24(hpa), 24U);
+
+	for (uint8_t i = 0U; i < HDT_CH_HEC_C_POS; i++) {
+		const bool feedback = ((state ^ (uint32_t)(ch >> i)) & 1U) != 0U;
+
+		state >>= 1;
+		if (feedback) {
+			state ^= HDT_HEC_C_POLY_REFLECTED;
+		}
+	}
+
+	return state;
+}
+
+static uint32_t hdt_crc32_calc(const uint8_t *crc_init, const uint8_t *data, size_t len)
+{
+	uint32_t preset;
+	uint32_t state;
+
+	/* Bits 0 to 23 are CRCInit, bits 24 to 31 are bits 0 to 7 XOR 0xFF */
+	preset = sys_get_le24(crc_init);
+	preset |= ((preset & BIT_MASK(8U)) ^ BIT_MASK(8U)) << 24;
+
+	/* Reflected CRC-32 (IEEE 802.3 polynomial) shift register state */
+	state = hdt_bit_reverse(preset, 32U);
+
+	/* crc32_ieee_update() complements the state on entry and exit */
+	return ~crc32_ieee_update(~state, data, len);
+}
+
+static void hdt_tx_pkt_build(struct lll_conn *lll, const struct pdu_data *pdu)
+{
+	uint8_t *ch_ptr = &hdt_tx_pkt[HDT_PKT_RADIO_HDR_SIZE];
+	uint8_t len;
+	uint64_t ch;
+
+	ch = sys_get_le16(&lll->hdt.hpa[3]);
+	ch |= (uint64_t)lll->hdt.nesn << HDT_CH_NESN_POS;
+
+	if (lll->empty != 0U) {
+		/* Short format, no PDU Header Zone or Payload Zone */
+		ch |= (uint64_t)HDT_RI_SHORT << HDT_CH_RI_POS;
+		if (pdu->md != 0U) {
+			ch |= (uint64_t)HDT_PDU_CTRL_MD << HDT_CH_PDU_CTRL_POS;
+		}
+
+		len = PDU_HDT_CTRL_HDR_SIZE;
+	} else {
+		uint8_t *init_ptr = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
+		uint16_t hz_pz_len;
+		uint32_t crc;
+
+		LL_ASSERT_DBG(pdu->len <= PDU_HDT_EMU_PAYLOAD_SIZE_MAX);
+
+		/* Packet format 0, PDU Control is the length of the PDU Header
+		 * Zone and Payload Zone.
+		 */
+		hz_pz_len = PDU_HDT_INIT_SIZE + pdu->len;
+		ch |= (uint64_t)HDT_RI_2M << HDT_CH_RI_POS;
+		ch |= (uint64_t)hz_pz_len << HDT_CH_PDU_CTRL_POS;
+
+		init_ptr[0] = (pdu->md << HDT_INIT_MD_POS) |
+			      (lll->hdt.sn << HDT_INIT_SN_POS) |
+			      (pdu->ll_id << HDT_INIT_LLID_POS);
+		(void)memcpy(&init_ptr[PDU_HDT_INIT_SIZE], pdu->lldata, pdu->len);
+
+		crc = hdt_crc32_calc(lll->crc_init, init_ptr, hz_pz_len);
+		sys_put_le32(crc, &init_ptr[hz_pz_len]);
+
+		len = PDU_HDT_OVERHEAD_SIZE + pdu->len;
+	}
+
+	ch |= (uint64_t)hdt_hec_c_calc(ch, lll->hdt.hpa) << HDT_CH_HEC_C_POS;
+	sys_put_le64(ch, ch_ptr);
+
+	hdt_tx_pkt[0] = 0U;
+	hdt_tx_pkt[1] = len;
+	hdt_tx_pkt[2] = 0U;
+}
+
+static bool hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
+{
+	const uint8_t *ch_ptr = &hdt_rx_pkt[HDT_PKT_RADIO_HDR_SIZE];
+	const uint8_t *init_ptr;
+	const uint8_t len = hdt_rx_pkt[1];
+	uint16_t pdu_ctrl;
+	uint32_t hec_c;
+	uint8_t init;
+	uint64_t ch;
+	uint32_t crc;
+	uint8_t ri;
+
+	if (len < PDU_HDT_CTRL_HDR_SIZE) {
+		return false;
+	}
+
+	ch = sys_get_le64(ch_ptr);
+
+	/* Check HPA-A and HEC-C */
+	if ((ch & HDT_CH_HPA_A_MASK) != sys_get_le16(&lll->hdt.hpa[3])) {
+		return false;
+	}
+
+	hec_c = (uint32_t)(ch >> HDT_CH_HEC_C_POS) & HDT_CH_HEC_C_MASK;
+	if (hec_c != hdt_hec_c_calc(ch, lll->hdt.hpa)) {
+		return false;
+	}
+
+	hdt_rx_nesn = (ch >> HDT_CH_NESN_POS) & HDT_CH_NESN_MASK;
+	ri = (ch >> HDT_CH_RI_POS) & HDT_CH_RI_MASK;
+	pdu_ctrl = (ch >> HDT_CH_PDU_CTRL_POS) & HDT_CH_PDU_CTRL_MASK;
+
+	if (ri == HDT_RI_SHORT) {
+		/* Short format is always valid when received */
+		hdt_rx_short = true;
+
+		pdu->ll_id = PDU_DATA_LLID_DATA_CONTINUE;
+		pdu->md = ((pdu_ctrl & HDT_PDU_CTRL_MD) != 0U) ? 1U : 0U;
+		pdu->len = 0U;
+
+		return true;
+	}
+
+	/* Only packet format 0 with an Initial Portion is supported */
+	if ((ri != HDT_RI_2M) || (pdu_ctrl < PDU_HDT_INIT_SIZE) ||
+	    (len != (PDU_HDT_CTRL_HDR_SIZE + pdu_ctrl + PDU_HDT_CRC_SIZE))) {
+		return false;
+	}
+
+	init_ptr = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
+	crc = hdt_crc32_calc(lll->crc_init, init_ptr, pdu_ctrl);
+	if (crc != sys_get_le32(&init_ptr[pdu_ctrl])) {
+		return false;
+	}
+
+	/* Rx Portion, Tx Portion and Extended Header not supported */
+	init = init_ptr[0];
+	if ((init & (HDT_INIT_XHP | HDT_INIT_RXPP)) != 0U) {
+		return false;
+	}
+
+	/* Discard payload exceeding the receive buffer */
+	if ((pdu_ctrl - PDU_HDT_INIT_SIZE) > max_rx_octets_get(lll)) {
+		return false;
+	}
+
+	hdt_rx_short = false;
+	hdt_rx_sn = (init >> HDT_INIT_SN_POS) & HDT_INIT_SN_MASK;
+
+	pdu->ll_id = init >> HDT_INIT_LLID_POS;
+	pdu->md = (init >> HDT_INIT_MD_POS) & 1U;
+	pdu->len = pdu_ctrl - PDU_HDT_INIT_SIZE;
+	(void)memcpy(pdu->lldata, &init_ptr[PDU_HDT_INIT_SIZE], pdu->len);
+
+	return true;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready, uint8_t packet_status)

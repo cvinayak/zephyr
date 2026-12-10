@@ -2112,6 +2112,13 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 	}
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((lll->phy_tx == PHY_HDT) &&
+	    (max_tx_octets > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
+		max_tx_octets = PDU_HDT_EMU_PAYLOAD_SIZE_MAX;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (max_tx_octets > lll->dle.eff.max_tx_octets) {
 		max_tx_octets = lll->dle.eff.max_tx_octets;
 	}
