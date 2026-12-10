@@ -109,9 +109,9 @@ format 0 with one PDU, Initial Portion and CRC32, HDT2 (RI = 1) only.
 M9a and M9b added the PF0 Extended Header, PF0 Rx Portion and RI 1..5. M9d
 added ACL packet format 1: Tx sends a Tx Portion with DscType 01 (one
 block per payload) and PHY INT 0b11; Rx parses Rx, Tx and Extended Header
-Portions, DscType 01..11 and the block CRCs. Not implemented: CIS packet
-format 1 (M9e), sending an Rx Portion in packet format 1, payloads split
-into blocks on Tx, MIC.
+Portions, DscType 01..11 and the block CRCs. M9e added CIS packet format 1
+with payload windows in LL_CIS_REQ [v2]. Not implemented: sending an Rx
+Portion in packet format 1, payloads split into blocks on Tx, MIC.
 
 ### M7: Hardware bring-up
 - [ ] Build `nrf54l15dk/nrf54l15/cpuapp` with the throughput and CIS HDT
@@ -166,7 +166,10 @@ into blocks on Tx, MIC.
       payload windows 2..4 (feature bit 82). Bsim
       `bluetooth.controller.throughput_hdt_pf1` (69 octet Data Length, 4 Rx
       buffers): 673440 bps, against 481190 bps with packet format 0
-- [ ] M9e: CIS packet format 1 and payload windows
+- [x] M9e: CIS packet format 1 and payload windows 2..4 in LL_CIS_REQ
+      [v2]; HDT rates and windows set when LL_CIS_REQ is encoded. Bsim
+      `bluetooth.controller.cis.hdt_pf1` (BN 2, SDU interval half the ISO
+      interval, 2 payloads per PF1 packet)
 - [ ] M9c: Link Quality Feedback (`LL_HDT_LQF_REPORTING_IND`, feature bit 83)
 
 ### M10: Encryption
