@@ -21,6 +21,11 @@ that text.
   copy `zephyr.exe` to
   `$BSIM_OUT_PATH/bin/bs_nrf52_bsim_native_tests_bsim_bluetooth_ll_throughput_prj_conf`,
   run `BOARD_TS=nrf52_bsim_native bash tests_scripts/gatt_write.sh`.
+- CIS HDT test: `west build -b nrf52_bsim -d /tmp/b/cis
+  tests/bsim/bluetooth/ll/cis -- -DEXTRA_CONF_FILE=overlay-hdt.conf`, copy
+  `zephyr.exe` to
+  `$BSIM_OUT_PATH/bin/bs_nrf52_bsim_native_tests_bsim_bluetooth_ll_cis_prj_conf_overlay-hdt_conf`,
+  run `BOARD_TS=nrf52_bsim_native bash tests_scripts/connected_iso_hdt.sh`.
 - No Zephyr SDK: export `ZEPHYR_TOOLCHAIN_VARIANT=host` for bsim builds.
 - Compile check with HDT: extra conf `CONFIG_BT_SMP=n`,
   `CONFIG_BT_CTLR_PHY_HDT=y` via `-DEXTRA_CONF_FILE=...`.
@@ -126,9 +131,9 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   slower PHY is involved; `ull_conn_lll_max_tx_octets_get` deducts
   `PDU_HDT_OVERHEAD_SIZE`.
 
-- LLL (`lll_conn.c`): `hdt_tx_pkt_build()` / `hdt_rx_pkt_parse()` convert
-  between `struct pdu_data` and static radio buffers `hdt_tx_pkt` /
-  `hdt_rx_pkt`. HEC-C is a bitwise 24-bit LFSR preset with bit-reversed
+- LLL (`lll_hdt.c`, shared by ACL and CIS): `lll_hdt_tx_pkt_build()` /
+  `lll_hdt_rx_pkt_parse()` convert between PDUs and static radio buffers
+  `hdt_tx_pkt` / `hdt_rx_pkt`. HEC-C is a bitwise 24-bit LFSR preset with bit-reversed
   HPA[23:0] over the first 33 Control Header bits. CRC32 uses
   `crc32_ieee_update()` with preset bitrev32(CRCInit | (CRCInit[7:0] ^ 0xFF)
   << 24).
@@ -141,6 +146,30 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - `RADIO_PKT_CONF_FLAGS` PHY field is 3 bits: always pass `PHY_GFSK(phy)`.
 - Max tx octets capped at 242 in `ull_conn_lll_max_tx_octets_get()`.
 - Payload length is checked against `max_rx_octets_get()` before copying.
+
+### CIS (M6)
+
+- LLCP: `LL_CIS_REQ` [v2] and `LL_CIS_IND` [v2] structs in `pdu.h`; the
+  Central sends v2 when the CIS PHY is `PHY_HDT`, only the HDT2 rate,
+  Config_ID 0, payload window size 1, no MIC.
+- `lll_conn_iso_stream.hdt`: `hpa[5]`, `sn`, `nesn` (3-bit). The Central
+  generates the HPA in `ll_cis_create()`; AA = HPA[31:0], PCA-H = HPA[4] is
+  sent in `LL_CIS_IND` [v2]. The Peripheral rebuilds the HPA from the AA and
+  PCA-H.
+- `LLL_CIS_SN_INC()` / `LLL_CIS_NESN_INC()` in `lll_conn_iso.h` increment the
+  1-bit and, on HDT, the 3-bit counters together (including payload flush).
+- `lll_hdt_cis_tx_pkt_set()` / `lll_hdt_cis_rx_pkt_set()` are the HDT arm of
+  the encryption `if` chains in `lll_central_iso.c` / `lll_peripheral_iso.c`.
+  `lll_hdt_cis_rx_pkt_parse()` is called in `isr_rx` before the CRC check; it
+  translates the 3-bit acknowledgment into the 1-bit `nesn`/`sn` of the
+  `pdu_cis` so the existing ISR logic is unchanged:
+  `nesn = acked ? sn ^ 1 : sn`, `sn = new ? nesn : nesn ^ 1`.
+- CRC init is the ACL `crc_init`; the radio CRC24 stays enabled and the HDT
+  CRC32 is checked in software.
+- Host: `cig_phy_to_hci()` in `subsys/bluetooth/host/iso.c` maps
+  `BT_GAP_LE_PHY_HDT` to HCI CIG PHY BIT(4).
+- Not done: encryption, payload windows > 1, Max_PDU cap at 242 in ULL,
+  `HCI_LE_Set_CIG_Parameters` [v2], peer HDT feature check before CIS.
 
 ## Risks
 
@@ -164,5 +193,8 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - Radio HAL: `subsys/bluetooth/controller/ll_sw/nordic/hal/nrf5/radio/`.
 - Host PHY: `subsys/bluetooth/host/conn.c`, `hci_core.c`,
   `include/zephyr/bluetooth/conn.h`, `include/zephyr/bluetooth/gap.h`.
+- LLL ISO: `nordic/lll/lll_central_iso.c`, `lll_peripheral_iso.c`,
+  `ll_sw/lll_conn_iso.h`; ULL ISO: `ull_central_iso.c`,
+  `ull_peripheral_iso.c`, LLCP `ull_llcp_cc.c`.
 - Tests: `tests/bluetooth/controller/ctrl_*`,
   `tests/bsim/bluetooth/ll/throughput`, `tests/bsim/bluetooth/ll/cis`.
