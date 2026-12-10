@@ -62,6 +62,9 @@ static void empty_tx_init(void);
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hdr);
+static void hdt_tx_ack(struct lll_conn *lll, uint8_t len);
+static void hdt_rx_enqueue(struct lll_conn *lll);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
@@ -106,6 +109,18 @@ static uint8_t mic_state;
 /* Received NESN and SN fields, and whether short format was received */
 static struct lll_hdt_hdr hdt_rx_hdr;
 static bool hdt_rx_fmt_err;
+
+/* Received payload ExpectedPayloadNumber is payload P+hdt_rx_k, followed by
+ * hdt_rx_n - 1 valid payloads in sequence. hdt_rx_extra of them are accepted
+ * after the first and enqueued at the end of isr_rx.
+ */
+static uint8_t hdt_rx_k;
+static uint8_t hdt_rx_n;
+static uint8_t hdt_rx_extra;
+
+/* Tx nodes acknowledged by payloads CurrentPayloadNumber + 1 onwards */
+static struct node_tx *hdt_tx_release[LLL_HDT_WIN_MAX - 1U];
+static uint8_t hdt_tx_release_cnt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_FORCE_MD_COUNT) && \
@@ -204,6 +219,13 @@ void lll_conn_phy_event_latch(struct lll_conn *lll)
 	lll->hdt.phy_rx_event = lll->phy_rx;
 	lll->hdt.ri_event = lll->hdt.ri;
 	lll->hdt.emu_4m_event = lll->hdt.emu_4m;
+
+	/* Packet format 1 is only transmitted on the LE HDT PHY, payloads
+	 * CurrentPayloadNumber + 1 onwards are not sent on other PHYs.
+	 */
+	if ((lll->phy_tx & PHY_HDT) == 0U) {
+		lll->hdt.sent &= BIT(0);
+	}
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -467,6 +489,9 @@ void lll_conn_isr_rx(void *param)
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	hdt_rx_fmt_err = false;
+	hdt_rx_n = 0U;
+	hdt_rx_extra = 0U;
+	hdt_tx_release_cnt = 0U;
 	if (crc_ok && LLL_CONN_PHY_RX_HDT(lll)) {
 		enum lll_hdt_rx_result result;
 
@@ -727,6 +752,14 @@ lll_conn_isr_rx_exit:
 		is_ull_rx = 1U;
 	}
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	for (uint8_t i = 0U; i < hdt_tx_release_cnt; i++) {
+		ull_conn_lll_ack_enqueue(lll->handle, hdt_tx_release[i]);
+
+		is_ull_rx = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (is_rx_enqueue) {
 #if defined(CONFIG_SOC_NRF52832) && \
 	defined(CONFIG_BT_CTLR_LE_ENC) && \
@@ -752,6 +785,14 @@ lll_conn_isr_rx_exit:
 		ull_rx_put(node_rx->hdr.link, node_rx);
 		is_ull_rx = 1U;
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (hdt_rx_extra != 0U) {
+		hdt_rx_enqueue(lll);
+
+		is_ull_rx = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 	if (cte_ready) {
@@ -1106,6 +1147,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 		/* Flow control STOP sent while no Rx buffer is available */
 		const bool stop = (ull_pdu_rx_alloc_peek(3) == NULL);
 		struct lll_hdt_hdr hdr = {
+			.cnt = 1U,
 			.nesn = lll->hdt.nesn,
 			.sn = lll->hdt.sn,
 			.ll_id = pdu_data_tx->ll_id,
@@ -1123,6 +1165,24 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 			hdr.is_short = stop ? 0U : 1U;
 			hdr.npi = 1U;
 			hdr.len = 0U;
+		} else if (!stop && (lll->hdt.stop == 0U) && (lll->hdt.win_tx > 1U)
+#if defined(CONFIG_BT_CTLR_LE_ENC)
+			   && (lll->enc_tx == 0U)
+#endif /* CONFIG_BT_CTLR_LE_ENC */
+			   ) {
+			/* Packet format 1 with payloads CurrentPayloadNumber
+			 * onwards, one block each.
+			 */
+			hdr.pl[0].data = pdu_data_tx->lldata;
+			hdr.pl[0].len = pdu_data_tx->len;
+			hdr.pl[0].ll_id = pdu_data_tx->ll_id;
+
+			hdr.cnt = hdt_pf1_tx_units_get(lll, &hdr);
+			if (hdr.cnt > 1U) {
+				hdr.pf1 = 1U;
+
+				lll->hdt.sent |= BIT_MASK(hdr.cnt);
+			}
 		}
 
 		lll_hdt_tx_pkt_build(lll->hdt.hpa, lll->crc_init, &hdr,
@@ -1197,7 +1257,7 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 		 * acknowledged by the peer after a PHY update to LE HDT PHY.
 		 */
 		if (!LLL_CONN_PHY_TX_HDT(lll)) {
-			lll->hdt.sent = 1U;
+			lll->hdt.sent |= BIT(0);
 		}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -1216,7 +1276,7 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 		/* Payload CurrentPayloadNumber transmitted, it can be
 		 * acknowledged by the peer.
 		 */
-		lll->hdt.sent = 1U;
+		lll->hdt.sent |= BIT(0);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (!lll->packet_tx_head_len) {
@@ -1412,12 +1472,17 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 	bool is_new;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
+	uint8_t ack_cnt = 1U;
+
 	if (LLL_CONN_PHY_RX_HDT(lll)) {
+		/* Acknowledged payloads are bounded by the payloads sent,
+		 * win_tx can have been reduced since they were sent.
+		 */
+		const uint8_t win = LLL_CONN_PHY_TX_HDT(lll) ? LLL_HDT_WIN_MAX : 1U;
 		uint8_t ack_mask;
-		uint8_t ack_cnt;
 
 		if (hdt_rx_fmt_err ||
-		    (lll_hdt_rx_ack_get(&hdt_rx_hdr, 1U, lll->hdt.sn, lll->hdt.sent, &ack_cnt,
+		    (lll_hdt_rx_ack_get(&hdt_rx_hdr, win, lll->hdt.sn, lll->hdt.sent, &ack_cnt,
 					&ack_mask) != LLL_HDT_RX_VALID)) {
 			/* Invalid Packet Format, close the event and
 			 * terminate the connection.
@@ -1430,12 +1495,11 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 		/* Flow control state, a short format packet sets GO */
 		lll->hdt.stop = hdt_rx_hdr.stop;
 
-		/* Payload window size of 1, NESN acknowledges the current
-		 * payload when it equals CurrentPayloadNumber + 1.
+		/* NESN acknowledges payloads CurrentPayloadNumber to
+		 * NESN - 1, payloads are received in sequence.
 		 */
 		is_ack = (ack_cnt != 0U);
-		is_new = (hdt_rx_hdr.is_short == 0U) && (hdt_rx_hdr.npi == 0U) &&
-			 (hdt_rx_hdr.sn == lll->hdt.nesn);
+		is_new = (hdt_rx_n != 0U);
 
 		/* Short format transmitted has no payload to be acknowledged,
 		 * an Empty PDU sent on a GFSK PHY before the PHY update and not
@@ -1483,7 +1547,7 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 		lll->hdt.sn++;
-		lll->hdt.sent = 0U;
+		lll->hdt.sent >>= 1;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_PERIPHERAL)
@@ -1557,6 +1621,24 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 				*is_done = !pdu_data_tx->md;
 			}
 		}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Payloads CurrentPayloadNumber + 1 onwards of the last
+		 * packet format 1 packet transmitted.
+		 */
+		for (uint8_t i = 1U; i < ack_cnt; i++) {
+			lll->sn++;
+			lll->hdt.sn++;
+			lll->hdt.sent >>= 1;
+
+			hdt_tx_ack(lll, lll->hdt.tx_len[i - 1U]);
+		}
+
+		if (ack_cnt < ARRAY_SIZE(lll->hdt.tx_len)) {
+			(void)memmove(lll->hdt.tx_len, &lll->hdt.tx_len[ack_cnt],
+				      sizeof(lll->hdt.tx_len) - ack_cnt);
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	}
 
 	/* process received data */
@@ -1570,6 +1652,17 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 		lll->hdt.nesn++;
+
+		/* Payloads following in sequence, an Rx buffer each and the
+		 * reserved ones kept.
+		 */
+		while (((hdt_rx_extra + 1U) < hdt_rx_n) &&
+		       (ull_pdu_rx_alloc_peek(3U + hdt_rx_extra + 1U) != NULL)) {
+			hdt_rx_extra++;
+
+			lll->nesn++;
+			lll->hdt.nesn++;
+		}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (pdu_data_rx->len != 0) {
@@ -1681,17 +1774,196 @@ static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_
 	enum lll_hdt_rx_result result;
 
 	result = lll_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init, max_rx_octets_get(lll),
-				      false, hdr, pdu->lldata);
+				      false, hdr, NULL);
 	if (result != LLL_HDT_RX_VALID) {
 		return result;
 	}
 
-	pdu->ll_id = ((hdr->is_short != 0U) || (hdr->npi != 0U)) ?
-		     PDU_DATA_LLID_DATA_CONTINUE : hdr->ll_id;
+	/* Payload ExpectedPayloadNumber and the valid payloads following it */
+	hdt_rx_k = (lll->hdt.nesn - hdr->sn) & LLL_HDT_SN_MASK;
+	while (((hdt_rx_k + hdt_rx_n) < hdr->cnt) &&
+	       (hdr->pl[hdt_rx_k + hdt_rx_n].valid != 0U)) {
+		hdt_rx_n++;
+	}
+
 	pdu->md = hdr->md_cie;
-	pdu->len = hdr->len;
+	if (hdt_rx_n != 0U) {
+		const struct lll_hdt_pl *pl = &hdr->pl[hdt_rx_k];
+
+		lll_hdt_rx_payload_copy(hdr, hdt_rx_k, pdu->lldata);
+		pdu->ll_id = pl->ll_id;
+		pdu->len = pl->len;
+	} else {
+		pdu->ll_id = PDU_DATA_LLID_DATA_CONTINUE;
+		pdu->len = 0U;
+	}
 
 	return LLL_HDT_RX_VALID;
+}
+
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hdr)
+{
+	const uint16_t max_tx_octets = ull_conn_lll_max_tx_octets_get(lll);
+	const uint16_t max_sum = ull_conn_lll_hdt_max_tx_sum_get(lll);
+	struct pdu_data *pdu;
+	struct node_tx *tx;
+	memq_link_t *link;
+	uint16_t pz_len;
+	uint16_t total;
+	uint16_t sum;
+	uint16_t off;
+	uint8_t cnt;
+
+	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+	if (link == NULL) {
+		return 1U;
+	}
+
+	/* Payload CurrentPayloadNumber, prepared from the Tx node at the head */
+	sum = hdr->pl[0].len;
+	pz_len = (sum != 0U) ? (sum + PDU_HDT_CRC_SIZE) : 0U;
+	total = lll->packet_tx_head_len;
+	off = lll->packet_tx_head_offset + hdr->pl[0].len;
+	cnt = 1U;
+
+	while (cnt < lll->hdt.win_tx) {
+		struct lll_hdt_pl *pl = &hdr->pl[cnt];
+		memq_link_t *link_next;
+		struct node_tx *tx_next;
+		uint16_t total_next;
+		uint16_t off_next;
+		uint8_t ll_id;
+		uint16_t len;
+
+		if (off >= total) {
+			/* Next Tx node, its PDU header is not yet modified */
+			link_next = link->next;
+			if (link_next == lll->memq_tx.tail) {
+				break;
+			}
+
+			tx_next = link_next->mem;
+			pdu = (void *)tx_next->pdu;
+
+			/* Control PDUs are not fragmented */
+			if ((pdu->ll_id == PDU_DATA_LLID_CTRL) && (pdu->len > max_tx_octets)) {
+				break;
+			}
+
+			total_next = pdu->len;
+			off_next = 0U;
+			ll_id = pdu->ll_id;
+		} else {
+			/* Next fragment of the Tx node */
+			link_next = link;
+			tx_next = tx;
+			pdu = (void *)tx->pdu;
+			total_next = total;
+			off_next = off;
+			ll_id = PDU_DATA_LLID_DATA_CONTINUE;
+		}
+
+		len = MIN(total_next - off_next, max_tx_octets);
+
+		if ((lll_hdt_pf1_pkt_len_get(cnt + 1U, pz_len + len + PDU_HDT_CRC_SIZE) >
+		     UINT8_MAX) ||
+		    ((max_sum != 0U) && ((sum + len) > max_sum))) {
+			break;
+		}
+
+		pl->data = &pdu->lldata[off_next];
+		pl->len = len;
+		pl->ll_id = ll_id;
+		lll->hdt.tx_len[cnt - 1U] = len;
+
+		link = link_next;
+		tx = tx_next;
+		total = total_next;
+		off = off_next + len;
+
+		sum += len;
+		if (len != 0U) {
+			pz_len += len + PDU_HDT_CRC_SIZE;
+		}
+		cnt++;
+	}
+
+	/* More Data when payloads remain to be transmitted */
+	if (cnt > 1U) {
+		hdr->md_cie = ((off < total) || (link->next != lll->memq_tx.tail) ||
+			       FORCE_MD_CNT_GET()) ? 1U : 0U;
+	}
+
+	return cnt;
+}
+
+static void hdt_tx_ack(struct lll_conn *lll, uint8_t len)
+{
+	struct node_tx *tx;
+	memq_link_t *link;
+	uint8_t offset;
+
+	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+	LL_ASSERT_DBG(link != NULL);
+	if (link == NULL) {
+		return;
+	}
+
+	/* PDU header of a Tx node not yet at the head is not modified */
+	if (lll->packet_tx_head_len == 0U) {
+		lll->packet_tx_head_len = ((struct pdu_data *)tx->pdu)->len;
+	}
+
+	offset = lll->packet_tx_head_offset + len;
+	if (offset < lll->packet_tx_head_len) {
+		lll->packet_tx_head_offset = offset;
+
+		return;
+	}
+
+	LL_ASSERT_DBG(offset == lll->packet_tx_head_len);
+
+	lll->packet_tx_head_len = 0U;
+	lll->packet_tx_head_offset = 0U;
+
+	memq_dequeue(lll->memq_tx.tail, &lll->memq_tx.head, NULL);
+
+	/* TX node UPSTREAM, i.e. Tx node ack path */
+	link->next = tx->next;
+	tx->next = link;
+
+	hdt_tx_release[hdt_tx_release_cnt++] = tx;
+}
+
+static void hdt_rx_enqueue(struct lll_conn *lll)
+{
+	for (uint8_t i = 1U; i <= hdt_rx_extra; i++) {
+		const uint8_t k = hdt_rx_k + i;
+		const struct lll_hdt_pl *pl = &hdt_rx_hdr.pl[k];
+		struct node_rx_pdu *node_rx;
+		struct pdu_data *pdu;
+
+		/* Empty payloads are not enqueued */
+		if (pl->len == 0U) {
+			continue;
+		}
+
+		node_rx = ull_pdu_rx_alloc_peek(1);
+		LL_ASSERT_DBG(node_rx != NULL);
+
+		pdu = (void *)node_rx->pdu;
+		lll_hdt_rx_payload_copy(&hdt_rx_hdr, k, pdu->lldata);
+		pdu->ll_id = pl->ll_id;
+		pdu->md = hdt_rx_hdr.md_cie;
+		pdu->len = pl->len;
+
+		ull_pdu_rx_alloc();
+
+		node_rx->hdr.type = NODE_RX_TYPE_DC_PDU;
+		node_rx->hdr.handle = lll->handle;
+
+		ull_rx_put(node_rx->hdr.link, node_rx);
+	}
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
