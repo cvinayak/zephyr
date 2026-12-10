@@ -362,12 +362,13 @@ struct proc_ctx {
 		} sca_update;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 		/* Feature Page Exchange */
 		struct {
 			uint8_t page;
+			uint8_t host_initiated:1;
 		} fpe;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 		/* HDT Configuration Exchange, local receive capabilities */
@@ -928,7 +929,7 @@ void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *p
 
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 /*
  * Feature Page Exchange Procedure Helper
  */
@@ -940,7 +941,7 @@ void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
 				     struct pdu_data *pdu);
 void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
 				     struct pdu_data *pdu);
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 /*
