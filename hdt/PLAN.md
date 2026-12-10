@@ -38,26 +38,34 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] `hdt/PLAN.md` and `hdt/CONTEXT.md`
 
 ### M1: Infrastructure (no behavior change when HDT is disabled)
-- [ ] Kconfig: `BT_CTLR_PHY_HDT_SUPPORT`, `BT_CTLR_PHY_HDT` (EXPERIMENTAL)
-- [ ] `hci_types.h`: LE feature bits 76..85, HDT PHY bits/values, HDT HCI
-      opcodes
-- [ ] `ll_feat.h`: HDT feature bits from Kconfig
-- [ ] `pdu.h`: `PHY_HDT`, LL control opcodes 0x40..0x46, HDT CtrData structs
-- [ ] `lll_conn.h`: widen PHY bit-fields for `PHY_HDT` (BIT(4))
+- [x] Kconfig: `BT_CTLR_PHY_HDT_SUPPORT`, `BT_CTLR_PHY_HDT` (EXPERIMENTAL)
+- [x] `hci_types.h`: LE feature bits 76..85, HDT PHY bits/values,
+      PHY_Options bits
+- [ ] `ll_feat.h`: HDT feature bits; moved to M7, bits >= 64 need the
+      extended feature set exchange (`LL_FEATURE_EXT_REQ`)
+- [x] `pdu.h`: `PHY_HDT`, LL control opcodes 0x40..0x46, `phy_req/rsp/upd_ind`
+      v2 and `hdt_config_req/rsp` structs, HDT air time in `PDU_US`
+- [x] `lll_conn.h`: widen PHY bit-fields for `PHY_HDT` (BIT(4)), HPA and
+      3-bit SN/NESN state
 
 ### M2: HCI and Host
-- [ ] LE Set PHY / Set Default PHY accept HDT (bit 4), 2-octet PHY_Options
-- [ ] LE Read PHY / LE PHY Update Complete report HDT as 0x05
-- [ ] LE Set HDT Default Parameters (OCF 0x00BC)
-- [ ] Host: `BT_GAP_LE_PHY_HDT`, `bt_conn_le_phy_update()` with HDT, HDT in
-      PHY update callbacks and `bt_conn_info`
+- [x] LE Set PHY / Set Default PHY accept HDT (bit 4), 2-octet PHY_Options
+      (HDT preferences accepted and ignored, Controller may override)
+- [x] LE Read PHY / LE PHY Update Complete report HDT as 0x05
+- [ ] LE Set HDT Default Parameters (OCF 0x00BC); moved to M7
+- [x] Host: `BT_GAP_LE_PHY_HDT`, `bt_conn_le_phy_update()` with HDT, HDT in
+      `bt_conn_info` PHY
 
 ### M3: LLCP
-- [ ] PHY update to/from HDT: both directions HDT or both GFSK, HPA in
-      `LL_PHY_UPDATE_IND` [v2] Address field, `LL_PHY_REQ/RSP` [v2]
-- [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`)
-- [ ] Refuse HDT on encrypted links (encryption not implemented)
-- [ ] Unit tests: `ctrl_phy_update`, new HDT config suite
+- [x] PHY update to/from HDT: both directions HDT or both GFSK, HPA in
+      `LL_PHY_UPDATE_IND` [v2] Address field, v2 lengths accepted for
+      `LL_PHY_REQ/RSP/UPDATE_IND`; REQ/RSP sent as v1
+- [x] Peripheral terminates on asymmetric HDT, missing, invalid or changed
+      Address (Invalid LL Parameters)
+- [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`); optional, moved
+      to M7, peer request gets `LL_UNKNOWN_RSP`
+- [x] Refuse HDT on encrypted links (encryption not implemented)
+- [x] Unit tests: `ctrl_phy_update` passes (HDT disabled in the suite)
 
 ### M4: Radio HAL and LLL data path (PF0 and short format)
 - [ ] HAL: `PHY_HDT` mapped to nRF 2M; access address from HPA

@@ -21,6 +21,12 @@ that text.
   copy `zephyr.exe` to
   `$BSIM_OUT_PATH/bin/bs_nrf52_bsim_native_tests_bsim_bluetooth_ll_throughput_prj_conf`,
   run `BOARD_TS=nrf52_bsim_native bash tests_scripts/gatt_write.sh`.
+- No Zephyr SDK: export `ZEPHYR_TOOLCHAIN_VARIANT=host` for bsim builds.
+- Compile check with HDT: extra conf `CONFIG_BT_SMP=n`,
+  `CONFIG_BT_CTLR_PHY_HDT=y` via `-DEXTRA_CONF_FILE=...`.
+- Unit tests: `pip install -r scripts/requirements-run-test.txt
+  -r scripts/requirements-build-test.txt`, then
+  `scripts/twister -p unit_testing -T tests/bluetooth/controller/ctrl_phy_update`.
 
 ## Spec facts (Core v7.0)
 
@@ -103,6 +109,22 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - Max emulated payload = 255 - 8 - 1 - 4 = 242 octets.
 - Scheduling uses the 2M air time of the emulated packet.
 - Only interoperable with the same emulation (nRF boards, nrf52_bsim).
+
+## Implementation notes
+
+- `PHY_GFSK(phy)` maps `PHY_HDT` to `PHY_2M` and `PDU_HDT_EXTRA(phy)` adds
+  13 octets (Control Header 8, Initial Portion 1, CRC32 4) to air time
+  macros in `pdu.h`.
+- `lll_conn.hdt`: `hpa[5]`, `hpa_valid`, `sn`, `nesn` (3-bit). Reset on
+  connection setup in `ull_central.c` and `ull_adv.c`.
+- HPA: `ull_conn_hpa_generate()` / `ull_conn_hpa_is_valid()` in `ull_conn.c`.
+  Stored in `lll_conn.hdt` at the PHY Update instant
+  (`pu_apply_phy_update`).
+- LLCP context `pu.hpa_present`, `pu.hpa`: set by Central when
+  `c_to_p_phy == PHY_HDT`, by decode when the PDU is v2 length.
+- PHY time restriction: `PHY_HDT` is used for `phy_tx_time` when 2M or no
+  slower PHY is involved; `ull_conn_lll_max_tx_octets_get` deducts
+  `PDU_HDT_OVERHEAD_SIZE`.
 
 ## Code map
 
