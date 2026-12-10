@@ -200,8 +200,7 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 ### HDT Configuration Exchange (M8b)
 
 - HCI 0x00BC `le_set_hdt_default_params()` -> `ll_hdt_default_params_set()`
-  in `ull_conn.c` (defaults MIC 128, PF any, rates 0x1F). PF1 returns
-  Unsupported Feature or Parameter Value until feature bit 82 is set.
+  in `ull_conn.c` (defaults MIC 128, PF any, rates 0x1F).
 - `conn->hdt_pref` (`rates`, `mic_64`, `pkt_fmt`) set at connection setup
   (`ull_conn_hdt_pref_init()` in `ull_central.c`/`ull_adv.c`) and by
   `HCI_LE_Set_PHY` with HDT (`ll_phy_hdt_opts_set()`).
@@ -260,6 +259,41 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - bsim build list: `tests/bsim/bluetooth/ll/compile.sh` and
   `tests/bsim/bluetooth/ll/cis/compile.sh` build the `overlay-hdt.conf`
   images.
+
+### ACL packet format 1 and payload windows (M9d)
+
+- Feature bit 82 (LE HDT Packet Format 1) is set with HDT. The local ACL
+  Rx window in `LL_HDT_CONFIG_REQ/RSP` is
+  `MIN(PDU_HDT_ACL_RX_WIN_MAX, CONFIG_BT_CTLR_RX_BUFFERS)`, an Rx buffer
+  per payload; Max_ACL_RX_Octets_Per_Packet is the window times the HDT
+  max Rx octets.
+- `hdt.win_tx` (ULL) is the peer ACL Rx window when both peers have bit 82,
+  the HDT configuration is valid and the Host allows PF1, else 1. Set at
+  the instant entering HDT Tx, set to 1 by `pu_hdt_pf1_stop()` while
+  waiting for an instant that stops HDT Tx: after the switch the 1-bit
+  NESN does not tell how many payloads in flight were received.
+- `lll_hdt.c`: `hdt_hz_build()` writes the Tx Portion (DscType 01 per
+  payload), `hdt_pf1_build()` the payload zone with a CRC32 per block,
+  HEC-P over the header zone, payload zone padded to 16 when 1..15
+  octets. `hdt_pf1_parse()` parses Rx/Tx/XH Portions and DscType 01..11;
+  `struct lll_hdt_hdr` `pl[]` describes the payloads, copied on demand by
+  `lll_hdt_rx_payload_copy()`.
+- `lll_conn.c` Tx: `hdt_pf1_tx_units_get()` takes payloads after
+  CurrentPayloadNumber from the head Tx node fragments and the following
+  Tx nodes, within 255 octets and the peer Max_ACL_RX_Octets_Per_Packet,
+  lengths in `hdt.tx_len[]`, `hdt.sent` bit k per payload. Not used on
+  encrypted connections or while sending STOP.
+- Ack: `lll_hdt_rx_ack_get()` bounds NESN by `hdt.sent`; each extra ack
+  advances SN and `hdt_tx_ack()` releases fully acked Tx nodes after the
+  Rx ISR.
+- Rx: `hdt_rx_pkt_parse()` finds ExpectedPayloadNumber and the valid
+  payloads in sequence; extras are accepted while Rx buffers remain
+  (reserved ones kept) and enqueued by `hdt_rx_enqueue()`.
+- Limitations: no Rx Portion sent (out of order payloads resent), Tx
+  payloads are a single block, 255 octet emulated packet, CPU time for the
+  extra copies in the Rx ISR not modelled on bsim, PHY update instant
+  reached without an ack exchange after `win_tx` is reduced leaves the
+  1-bit SN ambiguous.
 
 ## Risks
 
