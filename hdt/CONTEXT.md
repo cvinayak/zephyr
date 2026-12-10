@@ -206,6 +206,24 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - `ull_conn_lll_max_tx_octets_get()` caps HDT Tx by the peer
   Max_ACL_RX_Octets_Per_Packet.
 
+### HDT Data Length Update (M8c)
+
+- `struct pdu_data_llctrl_length_req_rsp_v2` adds PHY_S (len 10). Only
+  PHY_S = 1 selects the HDT set; absent or other values mean GFSK. The RSP
+  PHY_S is ignored, the REQ's `ctx->data.dle.phy_s` decides.
+- `lll->dle_hdt` {local, remote, eff}; init in `dle_hdt_init()`: local is
+  max supported (242 / 1064 us emulated), remote refConnDflt 256 / 1178.
+  Eff floor 27 octets / 265 us. `PDU_HDT_EMU_MAX_US()` gives the time.
+- `ull_dle_update_eff*_phy_s()` dispatch on PHY_S; DLE procedure in
+  `ull_llcp_common.c` passes `ctx->data.dle.phy_s` everywhere. An HDT DLE
+  needs `feature_peer_hdt`; UNKNOWN_RSP/REJECT just completes it.
+- `hdt_prerequisites()` queues the HDT DLE once (`hdt_cfg.dle_queued`).
+- `ull_cp_hdt_data_length_update()` / `ll_length_req_v2_send()` for HCI
+  0x00AA. `le_data_len_change()` sends event v2 when the ntf PDU carries
+  PHY_S.
+- `max_rx_octets_get()` (LLL) and `ull_conn_lll_max_tx_octets_get()` use
+  `dle_hdt.eff` while `phy_rx`/`phy_tx` is HDT.
+
 ## Risks
 
 - CPU time in `lll_conn_isr_rx` within tIFS (150 us): RX CRC32 plus TX
