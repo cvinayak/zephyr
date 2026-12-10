@@ -1593,6 +1593,24 @@ static uint8_t conn_subrate_lazy_upd_get(struct ll_conn *conn)
 }
 #endif /* CONFIG_BT_CTLR_SUBRATING */
 
+#if defined(CONFIG_BT_PERIPHERAL)
+/* Break a lock step with the Central while forced to sync with it, by skipping
+ * one more event than in the previous forced event. A constant step having a
+ * common factor with the step of a Central skipping events, due to its own
+ * event length, stays out of phase until supervision timeout, an increasing
+ * step shifts the phase by a different count each event.
+ */
+static void periph_latency_bust(struct ll_conn *conn, uint16_t latency_event)
+{
+	if (conn->periph.latency_bust == 0U) {
+		conn->periph.latency_bust = latency_event;
+	}
+
+	conn->periph.latency_bust++;
+	conn->lll.latency_event = conn->periph.latency_bust;
+}
+#endif /* CONFIG_BT_PERIPHERAL */
+
 void ull_conn_done(struct node_rx_event_done *done)
 {
 	uint32_t ticks_drift_minus;
@@ -1885,11 +1903,7 @@ void ull_conn_done(struct node_rx_event_done *done)
 				if ((lll->role == BT_HCI_ROLE_PERIPHERAL) &&
 				    (latency_event != lll->latency) &&
 				    (lll->forced != 0U)) {
-					if (conn->periph.latency_bust == 0U) {
-						conn->periph.latency_bust = latency_event + 1U;
-					}
-
-					lll->latency_event = conn->periph.latency_bust;
+					periph_latency_bust(conn, latency_event);
 				}
 #endif /* CONFIG_BT_PERIPHERAL */
 
@@ -1903,12 +1917,8 @@ void ull_conn_done(struct node_rx_event_done *done)
 			 */
 			else if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
 				if (latency_event != lll->latency) {
-					if ((lll->forced != 0U) &&
-					    (conn->periph.latency_bust == 0U)) {
-						conn->periph.latency_bust = latency_event + 1U;
-						lll->latency_event = conn->periph.latency_bust;
-					} else if (lll->forced != 0U) {
-						lll->latency_event = conn->periph.latency_bust;
+					if (lll->forced != 0U) {
+						periph_latency_bust(conn, latency_event);
 					}
 
 					force = 1U;

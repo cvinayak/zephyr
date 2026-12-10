@@ -633,24 +633,12 @@ void ull_periph_ticker_cb(uint32_t ticks_at_expire, uint32_t ticks_drift,
 				uint8_t ticker_id = TICKER_ID_CONN_BASE + conn->lll.handle;
 				uint32_t ticker_status;
 
-				/* If we were already forced, it is possible that we are in lock
-				 * step with the Central, hence, lets break it by shifting ourself
-				 * by one extra latency.
+				/* Do not skip the next event. The event ousting this expiry can
+				 * still be in progress and in sync with the Central, its done
+				 * handling breaks any lock step with the Central once it is
+				 * known that the Central was not received.
 				 */
-				if (force != 0U) {
-					if (conn->periph.latency_oust == 0U) {
-						conn->periph.latency_oust = lazy + 1U;
-					} else {
-						conn->periph.latency_oust += 1U;
-					}
-
-					/* We add another extra one, required by the ticker_update
-					 * interface to register that we are updating the latency.
-					 */
-					lazy = conn->periph.latency_oust + 1U;
-				} else {
-					lazy = 0U;
-				}
+				lazy = 0U;
 
 				/* Prevent preemption in LLL is_abort_cb check. */
 				conn->lll.forced = 1U;
@@ -682,9 +670,6 @@ void ull_periph_ticker_cb(uint32_t ticks_at_expire, uint32_t ticks_drift,
 			return;
 		}
 	}
-
-	/* Reset latency oust */
-	conn->periph.latency_oust = 0U;
 
 	/* If this is a must-expire callback, LLCP state machine does not need
 	 * to know. Will be called with lazy > 0 when scheduled in air.

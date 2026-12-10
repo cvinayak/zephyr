@@ -229,7 +229,6 @@ struct ll_conn {
 			uint32_t ww_comp_us;
 #endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 			uint16_t latency_bust;
-			uint16_t latency_oust;
 			uint32_t force;
 			uint32_t ticks_to_offset;
 		} periph;
