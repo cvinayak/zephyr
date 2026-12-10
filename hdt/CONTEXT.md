@@ -175,7 +175,7 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 
 ### Feature Page Exchange (M8a)
 
-- `BT_CTLR_EXT_FEAT_SET` (selected by `BT_CTLR_PHY_HDT`): page 0 bit 63,
+- `BT_CTLR_EXTENDED_FEAT_SET` (selected by `BT_CTLR_PHY_HDT`): page 0 bit 63,
   page 1 via `LL_FEAT_PAGE1`, `LL_FEAT_MAX_PAGE` = 1.
 - PDUs `LL_FEATURE_EXT_REQ/RSP` (0x2B/0x2C, 27 octets: Max_Page, Page,
   24 feature octets) in `pdu.h`; encode/decode in `ull_llcp_pdu.c`.
@@ -186,6 +186,13 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   `fex` not valid) and page 1 before `ull_cp_phy_update()` /
   `ull_cp_cis_create()` with HDT. `feature_peer_hdt()` gates the Central
   `LL_PHY_UPDATE_IND` choice and `lp_cc_initial_checks()`.
+- A received `LL_FEATURE_EXT_REQ` also stores the sender's page in
+  `conn->llcp.fpe`, so the Central knows page 1 when the Peripheral
+  initiates an HDT PHY update.
+- HCI LE Read All Local Supported Features (0x0087) and LE Read All Remote
+  Features (0x0088) report pages 0..1; the remote command runs Feature
+  Exchange and page 1 and completes with the LE Read All Remote Features
+  Complete event.
 
 ### HDT Configuration Exchange (M8b)
 
@@ -223,6 +230,8 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   PHY_S.
 - `max_rx_octets_get()` (LLL) and `ull_conn_lll_max_tx_octets_get()` use
   `dle_hdt.eff` while `phy_rx`/`phy_tx` is HDT.
+- HCI Read Maximum / Read Suggested Default / Write Suggested Default Data
+  Length [v2] take or return the HDT set when PHY_S selects HDT.
 
 ## Risks
 
