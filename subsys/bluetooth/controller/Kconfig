@@ -644,6 +644,15 @@ config BT_CTLR_PER_INIT_FEAT_XCHG
 	  Enable support for Bluetooth v4.1 Peripheral-initiated Features Exchange
 	  feature in the Controller.
 
+config BT_CTLR_EXT_FEAT_SET
+	bool "LL Extended Feature Set"
+	depends on BT_CTLR_PER_INIT_FEAT_XCHG
+	help
+	  Enable support for Bluetooth v6.0 LL Extended Feature Set feature,
+	  the Feature Page Exchange procedure (LL_FEATURE_EXT_REQ and
+	  LL_FEATURE_EXT_RSP) for feature bits 64 and above, in the
+	  Controller.
+
 config BT_CTLR_LE_PING
 	bool "LE Ping"
 	depends on BT_CTLR_LE_ENC
@@ -792,6 +801,8 @@ config BT_CTLR_PHY_HDT
 	bool "LE HDT PHY Support [EXPERIMENTAL]"
 	depends on BT_CTLR_PHY && BT_CTLR_PHY_2M && BT_CTLR_PHY_HDT_SUPPORT
 	depends on BT_CTLR_DATA_LENGTH && BT_CTLR_CHAN_SEL_2
+	depends on BT_CTLR_PER_INIT_FEAT_XCHG
+	select BT_CTLR_EXT_FEAT_SET
 	select EXPERIMENTAL
 	select CRC
 	help

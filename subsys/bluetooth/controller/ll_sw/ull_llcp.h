@@ -84,6 +84,13 @@ uint8_t ull_cp_version_exchange(struct ll_conn *conn);
  */
 uint8_t ull_cp_feature_exchange(struct ll_conn *conn, uint8_t host_initiated);
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+/**
+ * @brief Initiate a Feature Page Exchange Procedure.
+ */
+uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page);
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 #if defined(CONFIG_BT_CTLR_MIN_USED_CHAN)
 /**
  * @brief Initiate a Minimum used channels Procedure.

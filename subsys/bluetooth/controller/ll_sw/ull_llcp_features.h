@@ -193,6 +193,18 @@ static inline bool feature_peer_iso_peripheral(struct ll_conn *conn)
 	return (conn->llcp.fex.features_peer & BIT64(BT_LE_FEAT_BIT_CIS_PERIPHERAL)) != 0;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * The peer supports the LE HDT PHY when feature page 1 of the peer is known
+ * and has the LE High Data Throughput feature bit set.
+ */
+static inline bool feature_peer_hdt(struct ll_conn *conn)
+{
+	return (conn->llcp.fpe.valid != 0U) &&
+	       ((conn->llcp.fpe.features_peer & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT)) != 0U);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static inline bool feature_iso_peripheral(struct ll_conn *conn)
 {
 	return LL_FEAT_BIT_CIS_PERIPHERAL != 0;
