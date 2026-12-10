@@ -318,7 +318,7 @@ def slide_formats(prs):
          "feature bit 82"],
         ["Payload window 2..4 (HDT Config exchange)", "No", "No", "window 1 only"],
         ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "No", "No",
-         "all emulated as 2M"],
+         "planned: HDT2 on 2M, HDT3+ on 4M"],
         ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
         ["BIS / Sync on HDT, HDT test packets", "-", "-", "not started"],
     ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
@@ -879,13 +879,16 @@ def slide_status(prs):
         "M8a Feature Page Exchange, peer HDT bit check",
         "M8b HCI HDT Default Parameters, LL_HDT_CONFIG_REQ / RSP",
         "M8c LL_LENGTH_REQ / RSP [v2], HCI Data Length [v2]",
+        "Opt HCI Data Length [v2] Read / Default, Read All Features",
+        "Rebased on github_bt_ctlr_next (FSU, subrating, SCI, 4M)",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
-        "Opt HCI Data Length [v2] Read / Default, Read All Features",
         "M9  PF0 Extended Header, Rx Portion, PF1, payload windows 2..4, "
-        "HDT3..HDT7.5, Link Quality Feedback",
+        "HDT3..HDT7.5 (4M on air), Link Quality Feedback",
+        "Fix  throughput_hdt: supervision timeout after 8.75 ms conn update "
+        "(also on github_bt_ctlr_next, commit 6d19f72f926)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
         "M11 BIS / Sync on HDT, HDT test mode, CIG Parameters [v2], "
         "CIS Established [v3]",

@@ -103,7 +103,9 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 
 ## Emulation model
 
-- Radio: nRF 2M mode for `PHY_HDT`; ready/chain delays as 2M.
+- Radio: nRF 2M mode for `PHY_HDT` at HDT2; ready/chain delays as 2M.
+  HDT3 and faster rates use the Nordic proprietary 4M mode when
+  `CONFIG_BT_CTLR_PHY_4M` is enabled (M9), with 4M delays and air time.
 - Access address: HPA[31:0].
 - Radio packet: S0 = 0, LENGTH = number of octets that follow, then the
   Control Header packed LSB first into 8 octets (57 bits, 7 pad bits), then
@@ -112,7 +114,8 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - FEC, puncturing, symbol mapping, preamble (STS/GI/LTS) and terminating
   symbols are not emulated. Whitening is the nRF hardware whitening.
 - Max emulated payload = 255 - 8 - 1 - 4 = 242 octets.
-- Scheduling uses the 2M air time of the emulated packet.
+- Scheduling uses the air time of the emulated packet in the radio mode
+  used (2M, or 4M for HDT3 and faster).
 - Only interoperable with the same emulation (nRF boards, nrf52_bsim).
 
 ## Implementation notes
