@@ -41,7 +41,7 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] Kconfig: `BT_CTLR_PHY_HDT_SUPPORT`, `BT_CTLR_PHY_HDT` (EXPERIMENTAL)
 - [x] `hci_types.h`: LE feature bits 76..85, HDT PHY bits/values,
       PHY_Options bits
-- [ ] `ll_feat.h`: HDT feature bits; moved to M7, bits >= 64 need the
+- [ ] `ll_feat.h`: HDT feature bits; moved to M8, bits >= 64 need the
       extended feature set exchange (`LL_FEATURE_EXT_REQ`)
 - [x] `pdu.h`: `PHY_HDT`, LL control opcodes 0x40..0x46, `phy_req/rsp/upd_ind`
       v2 and `hdt_config_req/rsp` structs, HDT air time in `PDU_US`
@@ -52,7 +52,7 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] LE Set PHY / Set Default PHY accept HDT (bit 4), 2-octet PHY_Options
       (HDT preferences accepted and ignored, Controller may override)
 - [x] LE Read PHY / LE PHY Update Complete report HDT as 0x05
-- [ ] LE Set HDT Default Parameters (OCF 0x00BC); moved to M7
+- [ ] LE Set HDT Default Parameters (OCF 0x00BC); moved to M8
 - [x] Host: `BT_GAP_LE_PHY_HDT`, `bt_conn_le_phy_update()` with HDT, HDT in
       `bt_conn_info` PHY
 
@@ -63,7 +63,7 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] Peripheral terminates on asymmetric HDT, missing, invalid or changed
       Address (Invalid LL Parameters)
 - [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`); optional, moved
-      to M7, peer request gets `LL_UNKNOWN_RSP`
+      to M8, peer request gets `LL_UNKNOWN_RSP`
 - [x] Refuse HDT on encrypted links (encryption not implemented)
 - [x] Unit tests: `ctrl_phy_update` passes (HDT disabled in the suite)
 
@@ -72,13 +72,13 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] LLL ACL: HDT Control Header with HEC-C, PDU Header Zone Initial
       Portion, CRC32, 3-bit SN/NESN, short format for ack-only packets
 - [x] Timing: air time of the emulated packet on 2M
-- [ ] Measure ISR CPU time (CRC32) on nrf52/nrf54l15dk against tIFS
+- [ ] Measure ISR CPU time (CRC32) on nrf52/nrf54l15dk against tIFS; moved to M7
 
 ### M5: Throughput test on HDT
 - [x] `tests/bsim/bluetooth/ll/throughput`: HDT scenario (overlay, script,
       `tests.yaml`), passes on `nrf52_bsim`: 644160 bps on HDT
       (780800 bps on 2M; 251 octet PDUs fragment into 242 + 9)
-- [ ] Build-only check for `nrf54l15dk/nrf54l15/cpuapp`
+- [ ] Build-only check for `nrf54l15dk/nrf54l15/cpuapp`; moved to M7
 
 ### M6: CIS on HDT (LE Audio)
 - [x] M6a: move HDT packet build/parse helpers from `lll_conn.c` into a shared
@@ -97,16 +97,50 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
   CRC init of the ACL; CIS air time uses `PDU_HDT_EXTRA`
 - [x] M6e: bsim `bluetooth.controller.cis.hdt` scenario (1 Central,
   2 Peripherals, 2M on air), passes on `nrf52_bsim` and checks the PHY
-- [ ] Cap ISO Max_PDU at 242 on HDT in ULL (only a build assert today)
-- Deferred to M7: `HCI_LE_Set_CIG_Parameters` [v2] (0x00B3),
-  `HCI_LE_CIS_Established` [v3], encrypted CIS on HDT, PayloadWindowSize > 1
+- Moved: Max_PDU cap to M7; `HCI_LE_Set_CIG_Parameters` [v2] (0x00B3) and
+  `HCI_LE_CIS_Established` [v3] to M11; encrypted CIS to M10; payload
+  window > 1 to M9
 
-### M7: Later
-- [ ] Packet format 1, blocks, payload window 2..4, Rx/Tx Portions
+### Packet format coverage
+
+Implemented for ACL and CIS: the short format (RI = 0, MD/CIE) and packet
+format 0 with one PDU, Initial Portion and CRC32, HDT2 (RI = 1) only.
+Not implemented: PF0 Extended Header (XHP: length, Link Quality, Stop, NPI),
+PF0 Rx Portion (RxPP), packet format 1 (blocks, Tx/Rx Portions, PHY INT),
+RI 2..5 (HDT3..HDT7.5), MIC. Received packets using them fail the parse and
+are handled as a CRC error.
+
+### M7: Hardware bring-up
+- [ ] Build `nrf54l15dk/nrf54l15/cpuapp` with the throughput and CIS HDT
+      overlays
+- [ ] Measure ISR CPU time (CRC32 RX + TX build) against tIFS with debug pins
+      on nrf54l15dk (and nrf52 if available); move the TX build out of the
+      ISR or use a hardware CRC if it does not fit
+- [ ] Cap ISO Max_PDU at 242 on HDT in ULL (only a build assert today)
+
+### M8: Feature and parameter exchange
+- [ ] `ll_feat.h` HDT feature bits 76..85 with the extended feature set
+      exchange (`LL_FEATURE_EXT_REQ`); check the peer HDT bit before a PHY
+      update to HDT and before an HDT CIS
+- [ ] `HCI_LE_Set_HDT_Default_Parameters` (0x00BC)
+- [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`)
 - [ ] `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
-- [ ] Link Quality Feedback, HDT6/HDT7.5 rate selection
-- [ ] BIS on HDT, HDT test mode commands
-- [ ] Encryption Key Schedule (prerequisite for compliant HDT)
+
+### M9: Packet formats and rates
+- [ ] PF0 Extended Header (length, NPI, Stop, Link Quality)
+- [ ] PF0 Rx Portion
+- [ ] Packet format 1: blocks, Tx/Rx Portions, PHY INT
+- [ ] Payload window 2..4 (ACL and CIS)
+- [ ] HDT3/HDT4/HDT6/HDT7.5 rate selection (still 2M on air), Link Quality
+      Feedback (`LL_HDT_LQF_REPORTING_IND`)
+
+### M10: Encryption
+- [ ] Encryption Key Schedule (prerequisite for compliant HDT), MIC 64/128,
+      encrypted ACL and CIS on HDT
+
+### M11: Remaining HCI and ISO
+- [ ] `HCI_LE_Set_CIG_Parameters` [v2], `HCI_LE_CIS_Established` [v3]
+- [ ] BIS and Sync on HDT, HDT test mode commands
 
 ## Test budget
 
@@ -116,7 +150,7 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 
 ## Slides
 
-`hdt/slides/hdt_overview.pptx` and its PDF export: message sequence chart
-(HCI and LL PDUs), CPU timing against TX/RX, PDU timeline and measured
-throughput. Regenerate with `python3 hdt/slides/make_slides.py` (needs
+`hdt/slides/hdt_overview.pptx` and its PDF export: PHY update and CIS
+message sequence charts (HCI and LL PDUs), packet format and coverage, CPU
+timing against TX/RX, PDU timeline, measured throughput and milestones. Regenerate with `python3 hdt/slides/make_slides.py` (needs
 python-pptx; PDF via LibreOffice).

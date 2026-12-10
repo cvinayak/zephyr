@@ -154,9 +154,10 @@ def slide_title(prs):
          size=36, bold=True, color=WHITE, anchor=MSO_ANCHOR.MIDDLE)
     text(s, 0.6, 4.5, 12.1, 2.2, [
         ("Bluetooth LE High Data Throughput (Core v7.0), branch github_hdt", {"size": 20}),
-        ("Scope: ACL on HDT, PF0, payload window 1, no encryption",
-         {"size": 18, "color": DGREY, "space": 10}),
-        ("Next: CIS on HDT", {"size": 18, "color": DGREY, "space": 4}),
+        ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2 rate, "
+         "payload window 1, no encryption", {"size": 18, "color": DGREY, "space": 10}),
+        ("Next: nrf54l15dk bring-up and tIFS measurement", {"size": 18, "color": DGREY,
+                                                           "space": 4}),
     ])
 
 
@@ -232,6 +233,105 @@ def slide_msc(prs):
     ])
 
 
+def slide_cis_msc(prs):
+    s = new_slide(prs, "CIS establishment on LE HDT: message sequence")
+    lanes = {"CH": 0.95, "CC": 4.3, "AIR": 6.67, "PC": 9.05, "PH": 12.4}
+    names = {"CH": "Central Host", "CC": "Central Controller", "AIR": "(air)",
+             "PC": "Peripheral Controller", "PH": "Peripheral Host"}
+    top, bottom = 1.0, 6.6
+    for k, x in lanes.items():
+        if k == "AIR":
+            text(s, x - 0.6, top, 1.2, 0.35, names[k], size=12, color=DGREY,
+                 align=PP_ALIGN.CENTER)
+            line(s, x, top + 0.4, x, bottom, color=RGBColor(0xAA, 0xAA, 0xAA),
+                 width=0.75, tail=False, dash=MSO_LINE_DASH_STYLE.DASH)
+            continue
+        box(s, x - 0.85, top, 1.7, 0.4, names[k], fill=LBLUE, size=12, bold=True)
+        line(s, x, top + 0.4, x, bottom, color=DGREY, width=1, tail=False)
+
+    y = [1.55]
+
+    def arrow(a, b, label, both=False, lines_=1):
+        x1, x2 = lanes[a], lanes[b]
+        lh = 0.24 * lines_
+        text(s, min(x1, x2) + 0.05, y[0], abs(x2 - x1) - 0.1, lh, label, size=12,
+             align=PP_ALIGN.CENTER)
+        line(s, x1, y[0] + lh + 0.02, x2, y[0] + lh + 0.02, head=both)
+
+    def step(dy):
+        y[0] += dy
+
+    def note(a, b, label, fill=GREY, h=0.32):
+        x1, x2 = lanes[a], lanes[b]
+        box(s, x1 - 0.1, y[0], x2 - x1 + 0.2, h, label, fill=fill, size=12,
+            line=DGREY)
+
+    note("CC", "PC", "ACL connected (any PHY); CIS reuses the ACL CRCInit")
+    step(0.38)
+    arrow("CH", "CC", "HCI_LE_Set_CIG_Parameters\n(C_To_P / P_To_C PHY bit 4 HDT)",
+          lines_=2)
+    step(0.56)
+    arrow("CH", "CC", "HCI_LE_Create_CIS")
+    box(s, lanes["CC"] + 0.15, y[0] + 0.02, 1.9, 0.3, "Generate unique HPA",
+        fill=GREEN, size=11, line=DGREY)
+    step(0.4)
+    arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates HDT2, Config_ID 0,\n"
+          "window 1, MIC_Length 0, SE_Length", lines_=2)
+    step(0.58)
+    arrow("PC", "PH", "HCI_LE_CIS_Request")
+    step(0.32)
+    arrow("PH", "PC", "HCI_LE_Accept_CIS_Request")
+    step(0.32)
+    arrow("PC", "CC", "LL_CIS_RSP")
+    step(0.34)
+    arrow("CC", "PC", "LL_CIS_IND [v2]: AA = HPA[31:0], PCA-H = HPA[39:32]")
+    step(0.36)
+    note("CC", "PC", "At CIS anchor: HDT short format / PF0 with 3-bit SN / NESN",
+         fill=GREEN)
+    step(0.38)
+    arrow("CC", "CH", "HCI_LE_CIS_Established (PHY 0x05)")
+    arrow("PC", "PH", "HCI_LE_CIS_Established (PHY 0x05)")
+    step(0.38)
+    arrow("CC", "PC", "ISO data, HDT PF0 (CIE in Initial Portion MD bit)", both=True)
+
+    text(s, 0.4, 6.7, 12.5, 0.75, [
+        ("Peripheral rejects: asymmetric HDT / GFSK, missing [v2] fields or HDT2 rate, "
+         "payload window > 1, MIC (encryption).", {"size": 12, "color": DGREY}),
+        ("Host: BT_GAP_LE_PHY_HDT in ISO QoS, mapped to HCI CIG PHY bit 4. "
+         "bsim: bluetooth.controller.cis.hdt (1 Central, 2 Peripherals) passes.",
+         {"size": 12, "color": DGREY}),
+    ])
+
+
+def slide_formats(prs):
+    s = new_slide(prs, "HDT packet formats: implementation coverage")
+    table(s, 0.4, 1.1, 12.5, [
+        ["Packet format / feature (Core v7.0, Vol 6 Part B 2.7)", "ACL", "CIS", "Notes"],
+        ["Short format (RI = 0): Control Header only, MD / CIE", "Yes", "Yes",
+         "ack-only; CIS Null PDU"],
+        ["PF0 (PFI = 0), one PDU, Initial Portion, CRC-32", "Yes", "Yes",
+         "HDT2 (RI = 1) only"],
+        ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "No", "No",
+         "RX drops XHP = 1"],
+        ["PF0 Rx Portion (RxPP)", "No", "No", "RX drops RxPP = 1"],
+        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "No", "No",
+         "feature bit 82"],
+        ["Payload window 2..4 (HDT Config exchange)", "No", "No", "window 1 only"],
+        ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "No", "No",
+         "all emulated as 2M"],
+        ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
+        ["BIS / Sync on HDT, HDT test packets", "-", "-", "not started"],
+    ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
+    text(s, 0.4, 5.55, 12.5, 1.8, [
+        ("Implemented: only the short format and packet format 0 (single PDU, no Extended "
+         "Header, no Rx Portion, HDT2) are implemented.", {"bold": True, "color": NAVY}),
+        ("Received packets using unsupported fields fail the parse and are treated as a "
+         "CRC error (no ack, retransmitted by the peer).", {"space": 6}),
+        ("Emulation limit: 8-bit nRF LENGTH caps the payload at 242 octets per packet.",
+         {"space": 4, "color": DGREY}),
+    ], size=14)
+
+
 def slide_packet(prs):
     s = new_slide(prs, "HDT packet format as emulated on nRF LE 2M")
     text(s, 0.4, 1.0, 12.5, 0.4, "On-air nRF 2M packet (octets, not to scale)",
@@ -282,11 +382,13 @@ def slide_packet(prs):
          dash=MSO_LINE_DASH_STYLE.DASH)
 
     text(s, 0.4, 3.85, 12.5, 0.3,
-         "HPA-A = HPA[39:24];  RI = 0: short format, RI = 1: HDT2 (full format)",
+         "HPA-A = HPA[39:24];  RI = 0: short format, RI = 1: HDT2 (PF0);  "
+         "MD bit carries CIE on a CIS",
          size=12, color=DGREY)
 
     text(s, 0.4, 4.35, 12.5, 2.9, [
-        ("Short format: Control Header only (empty PDU), LEN = 8.", {}),
+        ("Short format: Control Header only (ACL empty PDU, CIS Null PDU), LEN = 8.",
+         {}),
         ("Maximum emulated payload: 242 = 255 - 13 octets (LEN is 8-bit; 13 = Control "
          "Header 8 + Initial Portion 1 + CRC-32 4).", {"space": 6}),
         ("251-octet LL PDUs are fragmented into 242 + 9.", {"space": 6}),
@@ -403,18 +505,20 @@ def slide_cpu(prs):
     text(s, 0.3, 3.25, 7.0, 0.3, "Light blue: memcpy RX 242, header / HEC-C + memcpy TX",
          size=12, color=DGREY)
 
-    text(s, 0.3, 3.65, 6.5, 0.35, "ISR path: lll_conn_isr_rx", size=14, bold=True,
-         color=NAVY)
+    text(s, 0.3, 3.65, 6.5, 0.35, "ISR path: lll_conn_isr_rx (ACL), CIS isr_rx",
+         size=14, bold=True, color=NAVY)
     text(s, 0.3, 4.0, 6.4, 2.6, [
-        ("1. HDT RX parse: HPA-A + HEC-C check (33-step LFSR, ~1-2 us)", {}),
+        ("1. lll_hdt_rx_pkt_parse (CIS: lll_hdt_cis_rx_pkt_parse): HPA-A + HEC-C "
+         "check (33-step LFSR, ~1-2 us)", {}),
         ("2. CRC-32 over Initial Portion + payload (crc32_ieee_update, nibble "
          "table, ~14 cycles / octet)", {"space": 3}),
         ("3. memcpy payload to node_rx (242)", {"space": 3}),
-        ("4. isr_rx_pdu: ack / new data with 3-bit SN / NESN", {"space": 3}),
-        ("5. lll_conn_tx_pkt_set -> hdt_tx_pkt_build: Control Header, HEC-C, "
-         "memcpy payload, CRC-32", {"space": 3}),
+        ("4. Ack / new data with 3-bit SN / NESN (CIS: mapped to 1-bit SN / NESN)",
+         {"space": 3}),
+        ("5. lll_hdt_tx_pkt_build (CIS: lll_hdt_cis_tx_pkt_set): Control Header, "
+         "HEC-C, memcpy payload, CRC-32", {"space": 3}),
     ], size=13)
-    text(s, 0.3, 6.15, 6.4, 1.2, [
+    text(s, 0.3, 6.5, 6.4, 0.95, [
         ("Mitigations: build TX (CRC-32) in prepare / deferred (like "
          "CONFIG_BT_CTLR_TX_DEFER); hardware CRC (nRF54 CRACEN) or 32-bit table; "
          "incremental CRC.", {}),
@@ -438,27 +542,32 @@ def slide_cpu(prs):
 
 
 def slide_status(prs):
-    s = new_slide(prs, "Status and next steps")
+    s = new_slide(prs, "Status and remaining milestones")
     done = [
         "M1  Kconfig and protocol definitions",
         "M2  HCI and Host support (BT_GAP_LE_PHY_HDT)",
         "M3  LLCP PHY Update with HDT Packet Address (HPA)",
-        "M4  LLL emulation on nRF LE 2M (PF0, payload window 1)",
-        "M5  Throughput bsim test: tests/bsim/bluetooth/ll/throughput",
+        "M4  LLL emulation on nRF LE 2M (short format, PF0)",
+        "M5  Throughput bsim on HDT: 644160 bps",
+        "M6  CIS on HDT: LL_CIS_REQ / IND [v2], CIS LLL",
     ]
-    m5 = ["scenario bluetooth.controller.throughput_hdt", "overlay-hdt.conf"]
+    tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
     nxt = [
-        "M6  CIS on HDT for LE Audio (HPA in LL_CIS_IND)",
-        "M7  HDT Config procedure (LL_HDT_CONFIG_REQ / RSP) and extended features",
-        "Encryption on HDT (Encryption Key Schedule)",
-        "Hardware measurement of tIFS CPU budget on nrf54l15dk",
+        "M7  nrf54l15dk build, tIFS CPU measurement, ISO Max_PDU cap 242",
+        "M8  Extended feature exchange (bits 76..85), peer HDT check, "
+        "HDT Default Parameters, HDT Config, LL_LENGTH [v2]",
+        "M9  PF0 Extended Header, Rx Portion, PF1, payload windows 2..4, "
+        "HDT3..HDT7.5, Link Quality Feedback",
+        "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
+        "M11 BIS / Sync on HDT, HDT test mode, CIG Parameters [v2], "
+        "CIS Established [v3]",
     ]
-    box(s, 0.5, 1.2, 6.0, 0.5, "Done", fill=GREEN, size=18, bold=True)
-    box(s, 6.85, 1.2, 6.0, 0.5, "Next", fill=ORANGE, size=18, bold=True)
+    box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim, 2M on air)", fill=GREEN, size=18, bold=True)
+    box(s, 6.85, 1.2, 6.0, 0.5, "Remaining", fill=ORANGE, size=18, bold=True)
     text(s, 0.6, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in done]
-         + [("        " + d, {"space": 2, "size": 14, "color": DGREY}) for d in m5],
+         + [("        " + d, {"space": 2, "size": 14, "color": DGREY}) for d in tests],
          size=16)
-    text(s, 6.95, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in nxt], size=16)
+    text(s, 6.95, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in nxt], size=15)
 
 
 def main():
@@ -469,7 +578,9 @@ def main():
     prs.slide_height = Inches(7.5)
     slide_title(prs)
     slide_msc(prs)
+    slide_cis_msc(prs)
     slide_packet(prs)
+    slide_formats(prs)
     slide_timeline(prs)
     slide_cpu(prs)
     slide_status(prs)
