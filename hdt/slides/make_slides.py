@@ -553,11 +553,12 @@ def slide_status(prs):
         "M7c ISO Max_PDU cap 242 on HDT",
         "M8a Feature Page Exchange, peer HDT bit check",
         "M8b HCI HDT Default Parameters, LL_HDT_CONFIG_REQ / RSP",
+        "M8c LL_LENGTH_REQ / RSP [v2], HCI Data Length [v2]",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
-        "M8c LL_LENGTH_REQ / RSP [v2], HDT data length set",
+        "Opt HCI Data Length [v2] Read / Default, Read All Features",
         "M9  PF0 Extended Header, Rx Portion, PF1, payload windows 2..4, "
         "HDT3..HDT7.5, Link Quality Feedback",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",

@@ -136,7 +136,16 @@ are handled as a CRC error.
       exchanges; the peer Max_ACL_RX_Octets_Per_Packet caps HDT Tx octets.
       Verified on bsim: both sides exchange window 1, rates HDT2,
       242 octets.
-- [ ] `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
+- [x] M8c: `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
+      (`lll->dle_hdt`), `HCI_LE_Set_Data_Length` [v2] (0x00AA, octet 52
+      bit 3), `HCI_LE_Data_Length_Change` [v2] (0x39, mask bit 56). An HDT
+      Data Length Update is queued after the HDT Configuration Exchange
+      when the local values differ from refConnDflt (256 octets, 1178 us).
+      Local HDT octets are capped at the emulated 242 (spec minimum for
+      Max_TX/RX_Octets on HDT is 256). Verified on bsim: both sides reach
+      eff 242 octets / 1064 us.
+- [ ] HCI LE Read Maximum / Read Suggested Default / Write Suggested
+      Default Data Length [v2] (optional, octet 52 bits 5..7)
 
 ### M9: Packet formats and rates
 - [ ] PF0 Extended Header (length, NPI, Stop, Link Quality)
