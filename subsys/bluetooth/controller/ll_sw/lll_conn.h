@@ -236,27 +236,48 @@ struct lll_conn {
 	struct {
 		/* HDT Packet Address, valid when hpa_valid is set */
 		uint8_t hpa[PDU_HPA_SIZE];
+
+		/* Members written in ULL context. They do not share a storage
+		 * unit with the members written in LLL context, a read-modify-
+		 * write in ULL preempted by LLL would otherwise lose the LLL
+		 * update.
+		 */
 		uint8_t hpa_valid:1;
-
-		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
-		uint8_t sn:3;
-		uint8_t nesn:3;
-
-		/* Payload CurrentPayloadNumber transmitted at least once */
-		uint8_t sent:1;
-		/* Flow control state is STOP */
-		uint8_t stop:1;
-		/* Payload at the head of the Tx queue held back by STOP */
-		uint8_t held:1;
-		/* Invalid Packet Format received, terminate the connection */
-		uint8_t fmt_err:1;
-
 		/* Rate Indicator of transmitted packets, both directions use the
 		 * highest rate allowed by both the peers.
 		 */
 		uint8_t ri:3;
 		/* Rate is emulated using the 4 Mbps radio mode */
 		uint8_t emu_4m:1;
+		uint8_t :0;
+
+		/* Members written in LLL context */
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+		/* Payload CurrentPayloadNumber transmitted at least once */
+		uint8_t sent:1;
+		/* Flow control state is STOP */
+		uint8_t stop:1;
+		/* Payload at the head of the Tx queue held back by STOP */
+		uint8_t held:1;
+		uint8_t :0;
+
+		/* PHYs, Rate Indicator and 4 Mbps emulation used in the current
+		 * connection event, latched in LLL prepare. ULL applies a PHY
+		 * update instant before the previous connection event has been
+		 * aborted, its remaining packets use the previous PHY.
+		 */
+		uint8_t phy_tx_event:5;
+		uint8_t emu_4m_event:1;
+		uint8_t :0;
+		uint8_t phy_rx_event:5;
+		uint8_t ri_event:3;
+
+		/* Invalid Packet Format received, terminate the connection. Set
+		 * in LLL context and cleared in ULL context.
+		 */
+		uint8_t fmt_err;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -316,8 +337,10 @@ struct lll_conn {
 
 /* PHY used to configure the radio, LE HDT PHY may use the 4 Mbps radio mode */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-#define LLL_CONN_PHY_TX(lll) PHY_HDT_RADIO((lll)->phy_tx, (lll)->hdt.emu_4m)
-#define LLL_CONN_PHY_RX(lll) PHY_HDT_RADIO((lll)->phy_rx, (lll)->hdt.emu_4m)
+#define LLL_CONN_PHY_TX(lll) PHY_HDT_RADIO((lll)->hdt.phy_tx_event, (lll)->hdt.emu_4m_event)
+#define LLL_CONN_PHY_RX(lll) PHY_HDT_RADIO((lll)->hdt.phy_rx_event, (lll)->hdt.emu_4m_event)
+#define LLL_CONN_PHY_TX_HDT(lll) ((lll)->hdt.phy_tx_event == PHY_HDT)
+#define LLL_CONN_PHY_RX_HDT(lll) ((lll)->hdt.phy_rx_event == PHY_HDT)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define LLL_CONN_PHY_TX(lll) ((lll)->phy_tx)
 #define LLL_CONN_PHY_RX(lll) ((lll)->phy_rx)
@@ -365,6 +388,7 @@ int lll_conn_reset(void);
 void lll_conn_flush(uint16_t handle, struct lll_conn *lll);
 
 void lll_conn_prepare_reset(void);
+void lll_conn_phy_event_latch(struct lll_conn *lll);
 void lll_conn_chan_map_update(struct lll_conn *lll, uint16_t event_counter);
 int lll_conn_central_is_abort_cb(void *next, void *curr,
 				 lll_prepare_cb_t *resume_cb);
