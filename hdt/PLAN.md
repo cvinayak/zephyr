@@ -98,3 +98,10 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - Unit tests only for the LLCP suites touched.
 - bsim throughput test at M5, CIS bsim at M6.
 - One build-only nRF54L15 build per milestone when a toolchain is available.
+
+## Slides
+
+`hdt/slides/hdt_overview.pptx` and its PDF export: message sequence chart
+(HCI and LL PDUs), CPU timing against TX/RX, PDU timeline and measured
+throughput. Regenerate with `python3 hdt/slides/make_slides.py` (needs
+python-pptx; PDF via LibreOffice).

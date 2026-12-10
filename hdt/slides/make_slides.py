@@ -1,0 +1,481 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+"""Generate hdt_overview.pptx: LE HDT PHY support in the Zephyr BT Controller."""
+
+import os
+import sys
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.dml import MSO_LINE_DASH_STYLE
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Inches, Pt
+
+NAVY = RGBColor(0x1F, 0x3A, 0x5F)
+BLUE = RGBColor(0x2E, 0x6D, 0xA4)
+LBLUE = RGBColor(0xDC, 0xE8, 0xF4)
+GREEN = RGBColor(0xD9, 0xEE, 0xD9)
+ORANGE = RGBColor(0xFB, 0xE3, 0xC8)
+GREY = RGBColor(0xEE, 0xEE, 0xEE)
+DGREY = RGBColor(0x55, 0x55, 0x55)
+RED = RGBColor(0xC0, 0x30, 0x30)
+BLACK = RGBColor(0, 0, 0)
+WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+FONT = "Calibri"
+
+
+def text(slide, x, y, w, h, lines, size=14, bold=False, color=BLACK,
+         align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP):
+    """Add a text box; lines is a str or list of str / (str, dict) tuples."""
+    tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = anchor
+    for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
+        setattr(tf, m, Inches(0.03))
+    if isinstance(lines, str):
+        lines = [lines]
+    for i, item in enumerate(lines):
+        s, opt = (item, {}) if isinstance(item, str) else item
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = opt.get("align", align)
+        r = p.add_run()
+        r.text = s
+        r.font.name = FONT
+        r.font.size = Pt(opt.get("size", size))
+        r.font.bold = opt.get("bold", bold)
+        r.font.color.rgb = opt.get("color", color)
+        if "space" in opt:
+            p.space_before = Pt(opt["space"])
+    return tb
+
+
+def box(slide, x, y, w, h, label="", fill=LBLUE, size=12, bold=False,
+        line=NAVY, color=BLACK, shape=MSO_SHAPE.RECTANGLE, dash=False):
+    shp = slide.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+    shp.shadow.inherit = False
+    if fill is None:
+        shp.fill.background()
+    else:
+        shp.fill.solid()
+        shp.fill.fore_color.rgb = fill
+    shp.line.color.rgb = line
+    shp.line.width = Pt(1)
+    if dash:
+        shp.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+    tf = shp.text_frame
+    tf.word_wrap = True
+    for m in ("margin_left", "margin_right", "margin_top", "margin_bottom"):
+        setattr(tf, m, Inches(0.02))
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    for i, s in enumerate(label.split("\n") if label else []):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = PP_ALIGN.CENTER
+        r = p.add_run()
+        r.text = s
+        r.font.name = FONT
+        r.font.size = Pt(size)
+        r.font.bold = bold
+        r.font.color.rgb = color
+    return shp
+
+
+def line(slide, x1, y1, x2, y2, color=NAVY, width=1.25, head=False, tail=True,
+         dash=None):
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1),
+                                   Inches(x2), Inches(y2))
+    c.line.color.rgb = color
+    c.line.width = Pt(width)
+    if dash is not None:
+        c.line.dash_style = dash
+    ln = c.line._get_or_add_ln()
+    if head:
+        ln.append(ln.makeelement(qn("a:headEnd"), {"type": "triangle"}))
+    if tail:
+        ln.append(ln.makeelement(qn("a:tailEnd"), {"type": "triangle"}))
+    return c
+
+
+def table(slide, x, y, w, rows, col_w, size=12, row_h=0.36, hl_last=False):
+    shp = slide.shapes.add_table(len(rows), len(rows[0]), Inches(x), Inches(y),
+                                 Inches(w), Inches(row_h * len(rows)))
+    tbl = shp.table
+    for i, cw in enumerate(col_w):
+        tbl.columns[i].width = Inches(cw)
+    for r, row in enumerate(rows):
+        tbl.rows[r].height = Inches(row_h)
+        for c, val in enumerate(row):
+            cell = tbl.cell(r, c)
+            cell.margin_top = cell.margin_bottom = Inches(0.02)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cell.fill.solid()
+            if r == 0:
+                cell.fill.fore_color.rgb = NAVY
+            elif hl_last and r == len(rows) - 1:
+                cell.fill.fore_color.rgb = ORANGE
+            else:
+                cell.fill.fore_color.rgb = LBLUE if r % 2 else WHITE
+            tf = cell.text_frame
+            tf.paragraphs[0].text = ""
+            run = tf.paragraphs[0].add_run()
+            run.text = val
+            run.font.name = FONT
+            run.font.size = Pt(size)
+            run.font.bold = r == 0 or (hl_last and r == len(rows) - 1)
+            run.font.color.rgb = WHITE if r == 0 else BLACK
+            tf.paragraphs[0].alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.CENTER
+    return shp
+
+
+def new_slide(prs, title):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    bar = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(0.85))
+    bar.fill.solid()
+    bar.fill.fore_color.rgb = NAVY
+    bar.line.fill.background()
+    bar.shadow.inherit = False
+    text(s, 0.4, 0.1, 12.5, 0.65, title, size=26, bold=True, color=WHITE,
+         anchor=MSO_ANCHOR.MIDDLE)
+    return s
+
+
+def slide_title(prs):
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    bg = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(2.2), prs.slide_width,
+                            Inches(1.9))
+    bg.fill.solid()
+    bg.fill.fore_color.rgb = NAVY
+    bg.line.fill.background()
+    bg.shadow.inherit = False
+    text(s, 0.6, 2.35, 12.1, 1.6,
+         "LE HDT PHY in the Zephyr Controller\n(emulated on nRF LE 2M)",
+         size=36, bold=True, color=WHITE, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, 0.6, 4.5, 12.1, 2.2, [
+        ("Bluetooth LE High Data Throughput (Core v7.0), branch github_hdt", {"size": 20}),
+        ("Scope: ACL on HDT, PF0, payload window 1, no encryption",
+         {"size": 18, "color": DGREY, "space": 10}),
+        ("Next: CIS on HDT", {"size": 18, "color": DGREY, "space": 4}),
+    ])
+
+
+def slide_msc(prs):
+    s = new_slide(prs, "PHY Update to LE HDT: message sequence")
+    lanes = {"CH": 0.95, "CC": 4.3, "AIR": 6.67, "PC": 9.05, "PH": 12.4}
+    names = {"CH": "Central Host", "CC": "Central Controller", "AIR": "(air)",
+             "PC": "Peripheral Controller", "PH": "Peripheral Host"}
+    top, bottom = 1.0, 6.6
+    for k, x in lanes.items():
+        if k == "AIR":
+            text(s, x - 0.6, top, 1.2, 0.35, names[k], size=12, color=DGREY,
+                 align=PP_ALIGN.CENTER)
+            line(s, x, top + 0.4, x, bottom, color=RGBColor(0xAA, 0xAA, 0xAA),
+                 width=0.75, tail=False, dash=MSO_LINE_DASH_STYLE.DASH)
+            continue
+        box(s, x - 0.85, top, 1.7, 0.4, names[k], fill=LBLUE, size=12, bold=True)
+        line(s, x, top + 0.4, x, bottom, color=DGREY, width=1, tail=False)
+
+    y = [1.55]
+
+    def arrow(a, b, label, both=False, dy=0.42, lines_=1):
+        x1, x2 = lanes[a], lanes[b]
+        lh = 0.24 * lines_
+        text(s, min(x1, x2) + 0.05, y[0], abs(x2 - x1) - 0.1, lh, label, size=12,
+             align=PP_ALIGN.CENTER)
+        line(s, x1, y[0] + lh + 0.02, x2, y[0] + lh + 0.02, head=both)
+
+    def step(dy):
+        y[0] += dy
+
+    def note(a, b, label, fill=GREY, h=0.32):
+        x1, x2 = lanes[a], lanes[b]
+        box(s, x1 - 0.1, y[0], x2 - x1 + 0.2, h, label, fill=fill, size=12,
+            line=DGREY)
+
+    arrow("CH", "CC", "HCI_LE_Set_Default_PHY")
+    step(0.38)
+    note("CC", "PC", "Connection established, ACL on LE 1M / 2M")
+    step(0.36)
+    arrow("CH", "CC", "HCI_LE_Set_PHY (TX/RX_PHYs bit 4 = HDT)")
+    step(0.36)
+    arrow("CC", "CH", "HCI_Command_Status")
+    step(0.34)
+    arrow("CC", "PC", "LL_PHY_REQ (TX_PHYS = RX_PHYS: bit 4 HDT)")
+    step(0.36)
+    arrow("PC", "CC", "LL_PHY_RSP (bit 4 HDT)")
+    step(0.36)
+    arrow("CC", "PC", "LL_PHY_UPDATE_IND [v2]: PHY_C_TO_P = PHY_P_TO_C = HDT\n"
+          "Instant, Refresh = 0, MIC_Length\n"
+          "Address = 40-bit HPA (generated by Central)", lines_=3)
+    step(0.92)
+    note("CC", "PC", "At Instant: both switch to HDT, Access Address = HPA[31:0]",
+         fill=GREEN)
+    step(0.38)
+    arrow("CC", "CH", "HCI_LE_PHY_Update_Complete (0x05)")
+    arrow("PC", "PH", "HCI_LE_PHY_Update_Complete (0x05)")
+    step(0.4)
+    arrow("CH", "CC", "HCI ACL Data")
+    arrow("CC", "PC", "LL HDT PF0 data PDUs", both=True)
+    arrow("PC", "PH", "HCI ACL Data")
+    step(0.38)
+    arrow("CC", "CH", "HCI_Number_Of_Completed_Packets")
+    step(0.4)
+    note("CH", "PH", "Return: HCI_LE_Set_PHY (2M) -> LL_PHY_REQ / RSP / UPDATE_IND -> "
+         "HCI_LE_PHY_Update_Complete (0x02)", fill=ORANGE)
+
+    text(s, 0.4, 6.7, 12.5, 0.75, [
+        ("Host API: BT_GAP_LE_PHY_HDT. HDT is refused when the link is encrypted "
+         "(Encryption Key Schedule not supported yet).", {"size": 12, "color": DGREY}),
+        ("HDT Config procedure (LL_HDT_CONFIG_REQ / RSP, opcodes 0x42 / 0x43) is deferred.",
+         {"size": 12, "color": DGREY}),
+    ])
+
+
+def slide_packet(prs):
+    s = new_slide(prs, "HDT packet format as emulated on nRF LE 2M")
+    text(s, 0.4, 1.0, 12.5, 0.4, "On-air nRF 2M packet (octets, not to scale)",
+         size=16, bold=True, color=NAVY)
+    fields = [("Preamble\n2", 0.95, GREY), ("AA\n4", 1.15, GREY), ("S0\n1", 0.6, GREY),
+              ("LEN\n1", 0.7, GREY), ("Control Header\n8", 2.1, LBLUE),
+              ("Initial Portion\n1", 1.5, GREEN), ("Payload\n0..242", 2.2, WHITE),
+              ("CRC-32\n4", 1.0, GREEN), ("nRF CRC-24\n3", 1.3, GREY)]
+    x, y, h = 0.4, 1.45, 0.75
+    pos = {}
+    for label, w, fill in fields:
+        box(s, x, y, w, h, label, fill=fill, size=13)
+        pos[label.split("\n")[0]] = (x, w)
+        x += w
+    text(s, pos["AA"][0], y + h, pos["AA"][1], 0.3, "= HPA[31:0]", size=12,
+         color=DGREY, align=PP_ALIGN.CENTER)
+    text(s, pos["S0"][0], y + h, pos["S0"][1], 0.3, "= 0", size=12,
+         color=DGREY, align=PP_ALIGN.CENTER)
+
+    # Control Header expansion (bits)
+    ch_x, ch_w = pos["Control Header"]
+    text(s, 0.4, 2.65, 6, 0.35, "Control Header: 57 bits + 7 pad bits = 8 octets",
+         size=14, bold=True, color=NAVY)
+    bits = [("HPA-A\n16", 1.6), ("NESN\n3", 0.75), ("PFI\n1", 0.6), ("RI\n3", 0.6),
+            ("RFU\n1", 0.6), ("PDU Ctrl\n9", 1.0), ("HEC-C\n24", 1.75), ("pad\n7", 0.7)]
+    bx, by = 0.4, 3.05
+    for label, w in bits:
+        box(s, bx, by, w, 0.7, label, fill=LBLUE, size=12)
+        bx += w
+    line(s, ch_x, y + h, 0.4, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    line(s, ch_x + ch_w, y + h, bx, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+
+    # Initial Portion expansion (bits)
+    ip_x, ip_w = pos["Initial Portion"]
+    text(s, 8.6, 2.65, 4.4, 0.35, "Initial Portion: 8 bits", size=14, bold=True,
+         color=NAVY)
+    ibits = [("XHP\n1", 0.8), ("RxPP\n1", 0.85), ("MD\n1", 0.7), ("SN\n3", 0.8),
+             ("LLID\n2", 0.85)]
+    ix0 = ix = 8.6
+    for label, w in ibits:
+        box(s, ix, by, w, 0.7, label, fill=GREEN, size=12)
+        ix += w
+    line(s, ip_x, y + h, ix0, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    line(s, ip_x + ip_w, y + h, ix, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+
+    text(s, 0.4, 3.85, 12.5, 0.3,
+         "HPA-A = HPA[39:24];  RI = 0: short format, RI = 1: HDT2 (full format)",
+         size=12, color=DGREY)
+
+    text(s, 0.4, 4.35, 12.5, 2.9, [
+        ("Short format: Control Header only (empty PDU), LEN = 8.", {}),
+        ("Maximum emulated payload: 242 = 255 - 13 octets (LEN is 8-bit; 13 = Control "
+         "Header 8 + Initial Portion 1 + CRC-32 4).", {"space": 6}),
+        ("251-octet LL PDUs are fragmented into 242 + 9.", {"space": 6}),
+        ("HEC-C protects the Control Header; CRC-32 covers Initial Portion + payload "
+         "(software); nRF CRC-24 remains enabled on the 2M radio.", {"space": 6}),
+        ("Not emulated: FEC, puncturing, HDT preamble and STS.",
+         {"space": 6, "color": RED}),
+    ], size=15)
+
+
+def slide_timeline(prs):
+    s = new_slide(prs, "Connection event timeline: emulated HDT (full duplex)")
+    x0, sc = 1.3, 0.00335  # inches per microsecond
+    yc, yp, bh = 1.7, 2.55, 0.5
+    text(s, 0.3, yc, 1.0, bh, "C TX", size=14, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, 0.3, yp, 1.0, bh, "P TX", size=14, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    tifs = 150
+    seq = [("C", 1064, "HDT 242 (1064 us)"), ("P", 1064, "HDT 242 (1064 us)"),
+           ("C", 132, "HDT 9\n132"), ("P", 132, "HDT 9\n132"), ("gap", 260, ""),
+           ("C", 76, "short\n76"), ("P", 76, "short\n76")]
+    t = 0
+    ticks = [0]
+    for i, (who, d, lab) in enumerate(seq):
+        x = x0 + t * sc
+        if who == "gap":
+            text(s, x, yc + 0.35, d * sc, 0.5, "...", size=20, bold=True,
+                 align=PP_ALIGN.CENTER)
+            t += d
+            continue
+        yy = yc if who == "C" else yp
+        fill = LBLUE if d > 80 else GREY
+        if d > 500:
+            box(s, x, yy, d * sc, bh, lab, fill=fill, size=12)
+        else:
+            box(s, x, yy, d * sc, bh, "", fill=fill)
+            ly = yy - 0.5 if who == "C" else yy + bh
+            text(s, x - 0.3, ly, d * sc + 0.6, 0.5, lab, size=12,
+                 align=PP_ALIGN.CENTER)
+        t += d
+        ticks.append(t)
+        nxt = seq[i + 1][0] if i + 1 < len(seq) else None
+        if nxt in ("C", "P"):
+            text(s, x0 + t * sc - 0.15, yc + bh + 0.03, tifs * sc + 0.3, 0.3, "150",
+                 size=12, color=RED, align=PP_ALIGN.CENTER)
+            t += tifs
+            ticks.append(t)
+    # axis
+    ay = 3.6
+    line(s, x0, ay, x0 + t * sc + 0.3, ay, color=DGREY, width=1)
+    text(s, x0 + t * sc + 0.35, ay - 0.15, 0.6, 0.3, "us", size=12, color=DGREY)
+    for tk in (0, 1064, 1214, 2278, 2428, 2560):
+        line(s, x0 + tk * sc, ay - 0.06, x0 + tk * sc, ay + 0.06, color=DGREY,
+             width=1, tail=False)
+        text(s, x0 + tk * sc - 0.35, ay + 0.05, 0.7, 0.3, str(tk), size=12,
+             color=DGREY, align=PP_ALIGN.CENTER)
+    text(s, x0 + 2860 * sc - 0.5, ay + 0.05, 2.5, 0.3, "MD = 0: event closes",
+         size=12, color=DGREY)
+
+    text(s, 0.4, 4.15, 6.4, 3.2, [
+        ("Air time at 2 Mbps: 4 us per octet", {"bold": True, "color": NAVY}),
+        ("HDT full, 242 payload: 2+4+1+1+8+1+242+4+3 = 266 oct = 1064 us",
+         {"space": 6}),
+        ("HDT fragment, 9 payload: 33 oct = 132 us", {"space": 4}),
+        ("HDT short format: 2+4+1+1+8+3 = 19 oct = 76 us", {"space": 4}),
+        ("LE 2M, 251 payload: ~1064 us (incl. MIC allowance)", {"space": 4}),
+        ("tIFS = 150 us between every TX / RX", {"space": 4}),
+    ], size=14)
+    text(s, 7.0, 4.15, 6.0, 3.2, [
+        ("Measured in bsim (GATT Write, full duplex, 50 ms interval)",
+         {"bold": True, "color": NAVY}),
+        ("LE 2M: 780800 bps", {"space": 6}),
+        ("Emulated HDT: 644160 bps (330 writes / s)", {"space": 4}),
+        ("Fragmentation 251 -> 242 + 9 costs one extra TX / RX pair per PDU "
+         "(2 x 132 us + 2 x 150 us).", {"space": 6}),
+        ("Real HDT rates and FEC are not modelled; the emulation validates the "
+         "procedures and data path, not HDT performance.", {"space": 6, "color": DGREY}),
+    ], size=14)
+
+
+def slide_cpu(prs):
+    s = new_slide(prs, "CPU usage in the tIFS window (RX -> TX turnaround)")
+    x0, sc = 1.9, 0.052  # inches per microsecond
+    text(s, 0.3, 1.0, 12.7, 0.35,
+         "Per packet, all work between RX end and TX start must fit in tIFS = 150 us "
+         "(TX start is triggered by PPI / DPPI timer started at RX end).",
+         size=13, color=DGREY)
+    rows = [("Radio", 1.5), ("nRF52 64 MHz", 2.1), ("nRF54L15", 2.7)]
+    for lab, yy in rows:
+        text(s, 0.3, yy, 1.6, 0.45, lab, size=12, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    box(s, x0, 1.5, 150 * sc, 0.45, "tIFS 150 us (radio idle)", fill=GREY, size=12,
+        dash=True, line=DGREY)
+    box(s, x0 + 150 * sc, 1.5, 1.4, 0.45, "TX start", fill=GREEN, size=12)
+
+    def blocks(yy, items):
+        x = x0
+        for lab, d, fill in items:
+            box(s, x, yy, d * sc, 0.45, lab if d * sc > 0.9 else "", fill=fill, size=12)
+            x += d * sc
+        return x
+
+    blocks(2.1, [("ISR overhead", 25, GREY), ("CRC-32 RX", 55, ORANGE),
+                 ("", 4, LBLUE), ("", 6, LBLUE), ("CRC-32 TX", 55, ORANGE)])
+    blocks(2.7, [("ISR", 12, GREY), ("CRC RX", 27, ORANGE), ("", 2, LBLUE),
+                 ("", 3, LBLUE), ("CRC TX", 27, ORANGE)])
+    dl = x0 + 150 * sc
+    line(s, dl, 1.4, dl, 3.3, color=RED, width=2, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    text(s, dl - 2.6, 3.25, 2.6, 0.3, "deadline: tIFS", size=12, color=RED,
+         align=PP_ALIGN.RIGHT)
+    text(s, x0 + 72 * sc + 0.1, 2.72, 3.5, 0.4, "~70-75 us: OK", size=12,
+         color=DGREY, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, dl + 0.1, 2.12, 2.4, 0.4, "~140-150 us: at risk", size=12, bold=True,
+         color=RED, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, 0.3, 3.25, 7.0, 0.3, "Light blue: memcpy RX 242, header / HEC-C + memcpy TX",
+         size=12, color=DGREY)
+
+    text(s, 0.3, 3.65, 6.5, 0.35, "ISR path: lll_conn_isr_rx", size=14, bold=True,
+         color=NAVY)
+    text(s, 0.3, 4.0, 6.4, 2.6, [
+        ("1. HDT RX parse: HPA-A + HEC-C check (33-step LFSR, ~1-2 us)", {}),
+        ("2. CRC-32 over Initial Portion + payload (crc32_ieee_update, nibble "
+         "table, ~14 cycles / octet)", {"space": 3}),
+        ("3. memcpy payload to node_rx (242)", {"space": 3}),
+        ("4. isr_rx_pdu: ack / new data with 3-bit SN / NESN", {"space": 3}),
+        ("5. lll_conn_tx_pkt_set -> hdt_tx_pkt_build: Control Header, HEC-C, "
+         "memcpy payload, CRC-32", {"space": 3}),
+    ], size=13)
+    text(s, 0.3, 6.15, 6.4, 1.2, [
+        ("Mitigations: build TX (CRC-32) in prepare / deferred (like "
+         "CONFIG_BT_CTLR_TX_DEFER); hardware CRC (nRF54 CRACEN) or 32-bit table; "
+         "incremental CRC.", {}),
+    ], size=12, color=DGREY)
+
+    text(s, 6.95, 3.65, 6.1, 0.35, "Estimated CPU cost (ESTIMATES, not measured)",
+         size=14, bold=True, color=RED)
+    table(s, 6.85, 4.0, 6.25, [
+        ["Step", "nRF52 64 MHz", "nRF54L15 128 MHz"],
+        ["CRC-32 RX, 243 octets", "~55 us", "~27 us"],
+        ["memcpy RX 242", "~4 us", "~2 us"],
+        ["CRC-32 TX, 243 octets", "~55 us", "~27 us"],
+        ["memcpy TX 242 + header / HEC", "~6 us", "~3 us"],
+        ["Existing ISR overhead", "~20-30 us", "~10-15 us"],
+        ["Total vs 150 us tIFS", "~140-150 us (at risk)", "~70-75 us (OK)"],
+    ], [2.35, 2.0, 1.9], size=12, row_h=0.34, hl_last=True)
+    text(s, 6.85, 6.75, 6.25, 0.65,
+         "bsim models zero CPU time: measure on nrf54l15dk with "
+         "CONFIG_BT_CTLR_DEBUG_PINS (GPIO) and the DWT cycle counter.",
+         size=12, color=DGREY)
+
+
+def slide_status(prs):
+    s = new_slide(prs, "Status and next steps")
+    done = [
+        "M1  Kconfig and protocol definitions",
+        "M2  HCI and Host support (BT_GAP_LE_PHY_HDT)",
+        "M3  LLCP PHY Update with HDT Packet Address (HPA)",
+        "M4  LLL emulation on nRF LE 2M (PF0, payload window 1)",
+        "M5  Throughput bsim test: tests/bsim/bluetooth/ll/throughput",
+    ]
+    m5 = ["scenario bluetooth.controller.throughput_hdt", "overlay-hdt.conf"]
+    nxt = [
+        "M6  CIS on HDT for LE Audio (HPA in LL_CIS_IND)",
+        "M7  HDT Config procedure (LL_HDT_CONFIG_REQ / RSP) and extended features",
+        "Encryption on HDT (Encryption Key Schedule)",
+        "Hardware measurement of tIFS CPU budget on nrf54l15dk",
+    ]
+    box(s, 0.5, 1.2, 6.0, 0.5, "Done", fill=GREEN, size=18, bold=True)
+    box(s, 6.85, 1.2, 6.0, 0.5, "Next", fill=ORANGE, size=18, bold=True)
+    text(s, 0.6, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in done]
+         + [("        " + d, {"space": 2, "size": 14, "color": DGREY}) for d in m5],
+         size=16)
+    text(s, 6.95, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in nxt], size=16)
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "hdt_overview.pptx")
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    slide_title(prs)
+    slide_msc(prs)
+    slide_packet(prs)
+    slide_timeline(prs)
+    slide_cpu(prs)
+    slide_status(prs)
+    prs.save(out)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()
