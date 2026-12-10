@@ -106,10 +106,12 @@ by the Nordic proprietary 4M radio mode for HDT3 and faster rates when
 
 Implemented for ACL and CIS: the short format (RI = 0, MD/CIE) and packet
 format 0 with one PDU, Initial Portion and CRC32, HDT2 (RI = 1) only.
-Not implemented: PF0 Extended Header (XHP: length, Link Quality, Stop, NPI),
-PF0 Rx Portion (RxPP), packet format 1 (blocks, Tx/Rx Portions, PHY INT),
-RI 2..5 (HDT3..HDT7.5), MIC. Received packets using them fail the parse and
-are handled as a CRC error.
+M9a and M9b added the PF0 Extended Header, PF0 Rx Portion and RI 1..5. M9d
+added ACL packet format 1: Tx sends a Tx Portion with DscType 01 (one
+block per payload) and PHY INT 0b11; Rx parses Rx, Tx and Extended Header
+Portions, DscType 01..11 and the block CRCs. Not implemented: CIS packet
+format 1 (M9e), sending an Rx Portion in packet format 1, payloads split
+into blocks on Tx, MIC.
 
 ### M7: Hardware bring-up
 - [ ] Build `nrf54l15dk/nrf54l15/cpuapp` with the throughput and CIS HDT
@@ -160,8 +162,10 @@ are handled as a CRC error.
 - [x] PHY latched per connection event (`lll_conn_phy_event_latch()`), so a
       PHY update instant applied by ULL does not change the PHY of an event
       in progress
-- [ ] M9d: Packet format 1 codec (blocks, Tx/Rx Portions, PHY INT) and ACL
-      payload windows 2..4 (feature bit 82)
+- [x] M9d: Packet format 1 codec (blocks, Tx/Rx Portions, PHY INT) and ACL
+      payload windows 2..4 (feature bit 82). Bsim
+      `bluetooth.controller.throughput_hdt_pf1` (69 octet Data Length, 4 Rx
+      buffers): 673440 bps, against 481190 bps with packet format 0
 - [ ] M9e: CIS packet format 1 and payload windows
 - [ ] M9c: Link Quality Feedback (`LL_HDT_LQF_REPORTING_IND`, feature bit 83)
 

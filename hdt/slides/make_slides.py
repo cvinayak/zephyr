@@ -155,8 +155,9 @@ def slide_title(prs):
     text(s, 0.6, 4.5, 12.1, 2.2, [
         ("Bluetooth LE High Data Throughput (Core v7.0), branch github_hdt", {"size": 20}),
         ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2..HDT7.5, "
-         "payload window 1, no encryption", {"size": 18, "color": DGREY, "space": 10}),
-        ("Next: PF1, payload windows 2..4, Link Quality Feedback",
+         "ACL packet format 1 with payload windows 2..4, no encryption",
+         {"size": 18, "color": DGREY, "space": 10}),
+        ("Next: CIS packet format 1 and payload windows, Link Quality Feedback",
          {"size": 18, "color": DGREY, "space": 4}),
     ])
 
@@ -314,9 +315,10 @@ def slide_formats(prs):
         ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes",
          "Stop on ACL only; LQ not reported"],
         ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "invalid RxPP: 0x49"],
-        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "No", "No",
-         "feature bit 82"],
-        ["Payload window 2..4 (HDT Config exchange)", "No", "No", "window 1 only"],
+        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "No",
+         "bit 82; Tx one block per payload"],
+        ["Payload window 2..4 (HDT Config exchange)", "Yes", "No",
+         "ACL Rx window <= Rx buffers"],
         ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "Yes", "Yes",
          "HDT2 on 2M, HDT3+ on 4M (not run)"],
         ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
@@ -324,8 +326,9 @@ def slide_formats(prs):
     ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
     text(s, 0.4, 5.55, 12.5, 1.8, [
         ("Implemented: the short format and packet format 0 with Extended Header and Rx "
-         "Portion, rates HDT2 to HDT7.5.", {"bold": True, "color": NAVY}),
-        ("Received packets that violate the format (PFI without PF1 support, invalid Rx "
+         "Portion, rates HDT2 to HDT7.5, ACL packet format 1.",
+         {"bold": True, "color": NAVY}),
+        ("Received packets that violate the format (PF1 on CIS, invalid Rx / Tx "
          "Portion, unknown feature) terminate the link with 0x49.", {"space": 6}),
         ("Emulation limit: 8-bit nRF LENGTH caps the payload at 242 octets per packet.",
          {"space": 4, "color": DGREY}),
@@ -461,6 +464,8 @@ def slide_timeline(prs):
          {"bold": True, "color": NAVY}),
         ("LE 2M: 780800 bps", {"space": 6}),
         ("Emulated HDT: 644160 bps (330 writes / s)", {"space": 4}),
+        ("Emulated HDT, PF1, 69 octet Data Length: 673440 bps (PF0: 481190 bps)",
+         {"space": 4}),
         ("Fragmentation 251 -> 242 + 9 costs one extra TX / RX pair per PDU "
          "(2 x 132 us + 2 x 150 us).", {"space": 6}),
         ("Real HDT rates and FEC are not modelled; the emulation validates the "
@@ -650,7 +655,8 @@ def slide_pf1_acl_timing(prs):
          "peer packet), not in T_IFS; ULL tx enqueue / rx demux runs between events.",
          {"space": 2}),
         ("Emulation: the nRF 2M radio LENGTH field limits an emulated packet to 255 "
-         "octets. PF1 is not implemented yet.", {"space": 2, "color": DGREY}),
+         "octets. Implemented: one block per Tx payload, no Rx Portion sent.",
+         {"space": 2, "color": DGREY}),
     ], size=12)
 
 
@@ -768,7 +774,6 @@ def _msc_frame(s):
 def slide_pf1_acl_msc(prs):
     s = new_slide(prs, "Attaining HDT packet format 1 on ACL: message sequence")
     lanes, y, arrow, step, note = _msc_frame(s)
-    tag_x = lanes["PC"] + 0.15
 
     arrow("CH", "CC", "HCI_LE_Set_HDT_Default_Parameters", size=11)
     arrow("PH", "PC", "HCI_LE_Set_HDT_Default_Parameters", size=11)
@@ -782,7 +787,6 @@ def slide_pf1_acl_msc(prs):
     step(0.31)
     arrow("CC", "PC", "LL_FEATURE_EXT_REQ / RSP: page 1, bit 77 HDT, "
           "bit 82 HDT PF1", both=True)
-    pending(s, tag_x, y[0] - 0.02, "bit 82: pending")
     step(0.31)
     arrow("CC", "PC", "LL_HDT_CONFIG_REQ / RSP: payload windows, ACL_RX_Rates,\n"
           "Max_ACL_RX_Octets_Per_Packet", both=True, lines_=2)
@@ -795,7 +799,6 @@ def slide_pf1_acl_msc(prs):
     step(0.31)
     arrow("CH", "CC", "HCI_LE_Set_PHY: TX / RX_PHYs bit 4 HDT,\n"
           "PHY_Options bits 8..9 = 2 (PF1)", lines_=2, size=11)
-    pending(s, lanes["CC"] + 0.15, y[0] + 0.12, "PF1: pending")
     step(0.53)
     arrow("CC", "PC", "LL_PHY_REQ / LL_PHY_RSP (bit 4 HDT)", both=True)
     step(0.31)
@@ -809,7 +812,6 @@ def slide_pf1_acl_msc(prs):
     arrow("CH", "CC", "HCI ACL Data", size=11)
     arrow("CC", "PC", "LL HDT PF1 data packets", both=True)
     arrow("PC", "PH", "HCI ACL Data", size=11)
-    pending(s, lanes["AIR"] + 0.95, y[0] - 0.04, "PF1: pending")
 
     text(s, 0.4, 6.75, 12.5, 0.65, [
         ("Optional for testing: HCI_LE_Set_HDT_Parameters_Test (0x00BD) may force PF1 / "
@@ -884,11 +886,12 @@ def slide_status(prs):
         "M9a PF0 Extended Header, Rx Portion, ACL STOP / GO, NPI",
         "M9b HDT3..HDT7.5 rate selection, 4M radio mode for HDT3+",
         "Fix Peripheral lock step, PHY latched per connection event",
+        "M9d ACL PF1, payload windows 2..4 (feature bit 82)",
     ]
-    tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
+    tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.throughput_hdt_pf1",
+             "bluetooth.controller.cis.hdt"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
-        "M9d PF1 codec, ACL payload windows 2..4 (feature bit 82)",
         "M9e CIS PF1 and payload windows",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
