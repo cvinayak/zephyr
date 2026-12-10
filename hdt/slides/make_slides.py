@@ -541,6 +541,331 @@ def slide_cpu(prs):
          size=12, color=DGREY)
 
 
+def pending(slide, x, y, label="pending"):
+    """Small orange tag marking items not yet implemented in the branch."""
+    box(slide, x, y, 0.95, 0.22, label, fill=ORANGE, size=10, line=DGREY)
+
+
+def slide_pf1_acl_timing(prs):
+    s = new_slide(prs, "HDT packet format 1: ACL timing and CPU scheduling")
+    text(s, 0.3, 0.92, 12.7, 0.3,
+         "One ACL connection event on LE HDT with PF1, Central view, not to scale. "
+         "Every packet carries acks (Rx Portion) and up to 4 payloads (Tx Portion).",
+         size=12, color=DGREY)
+    lab_w = 1.5
+    for lab, yy in (("C TX", 1.3), ("P TX", 1.98)):
+        text(s, 0.3, yy, lab_w, 0.4, lab, size=12, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+
+    pw, ifs = 1.7, 0.45
+    xs = [3.1]
+    for _ in range(3):
+        xs.append(xs[-1] + pw + ifs)
+    for i, x in enumerate(xs):
+        yy = 1.3 if i % 2 == 0 else 1.98
+        box(s, x, yy, pw, 0.4, ("C" if i % 2 == 0 else "P") + " PF1 packet", size=11)
+        text(s, x + pw - 0.15, 1.72, ifs + 0.3, 0.24, "150 us", size=10, color=RED,
+             align=PP_ALIGN.CENTER)
+    text(s, 1.85, 1.72, 1.25, 0.24, "T_IFS:", size=10, color=RED, align=PP_ALIGN.RIGHT)
+    ev_end = xs[-1] + pw
+    text(s, ev_end + 0.05, 1.98, 1.5, 0.4, "MD = 0:\nevent closes", size=10,
+         color=DGREY, anchor=MSO_ANCHOR.MIDDLE)
+
+    # PF1 packet layout
+    text(s, 0.3, 2.45, 4.5, 0.26, "PF1 packet layout (octets, not to scale)",
+         size=12, bold=True, color=NAVY)
+    fields = [("Preamble\n+ AA", 0.85, GREY, False),
+              ("Control Header 8\nincl. HEC-C\n2 Mb/s, coding 1/2", 1.6, LBLUE, False),
+              ("Initial Portion 1\nXHP RxPP MD\nSN TxPP", 1.25, GREEN, False),
+              ("Rx Portion\nRxPayloadMap 1\n4 x 2b RxAck\n+ RxBitmaps", 1.3, GREEN, False),
+              ("Tx Portion\nTxPayloadMap 1\n4 x 2b DscType\n+ LL Descriptors", 1.45,
+               GREEN, False),
+              ("Extended\nHeader", 0.85, GREEN, True),
+              ("HEC-P\n24 bit", 0.75, GREEN, False),
+              ("Block 1", 0.95, WHITE, False), ("CRC32", 0.65, ORANGE, False),
+              ("...", 0.45, WHITE, False),
+              ("Block n", 0.95, WHITE, False), ("CRC32", 0.65, ORANGE, False)]
+    x, y, h = 0.3, 2.98, 0.82
+    pos = []
+    for lab, w, fill, dash in fields:
+        box(s, x, y, w, h, lab, fill=fill, size=10, dash=dash)
+        pos.append((x, w))
+        x += w
+    hz0, hz1 = pos[2][0], pos[6][0] + pos[6][1]
+    pz0, pz1 = pos[7][0], pos[11][0] + pos[11][1]
+    for a, b, lab in ((hz0, hz1, "PDU Header Zone"), (pz0, pz1, "Payload Zone")):
+        line(s, a, 2.9, b, 2.9, color=NAVY, width=1, head=True)
+        text(s, a, 2.66, b - a, 0.24, lab, size=11, bold=True, color=NAVY,
+             align=PP_ALIGN.CENTER)
+
+    # LL Descriptor bit fields
+    text(s, 0.3, 3.88, 2.2, 0.32, "LL Descriptor\n(2 / 5 / 6 octets), bits:", size=10,
+         color=DGREY)
+    dx = 2.4
+    for lab, w in (("Payload Length 13", 1.3), ("LLID 2", 0.6), ("RFU 1", 0.55),
+                   ("Nb 4", 0.5), ("BlockSize 9", 0.95), ("RFU 3", 0.55),
+                   ("TxBlockMap 8 / 16", 1.35)):
+        box(s, dx, 3.88, w, 0.3, lab, fill=GREEN, size=10)
+        dx += w
+    text(s, dx + 0.1, 3.86, 13.1 - dx - 0.1, 0.34,
+         "Block: 1..16 per payload, BlockSize 32..511; 1..15 octets padded to 16",
+         size=10, color=DGREY)
+
+    # CPU lanes, aligned with the air lanes
+    ly, uy, ch = 4.3, 4.88, 0.45
+    for lab, yy in (("LLL (ISR)", ly), ("ULL / mayfly", uy)):
+        text(s, 0.3, yy, lab_w, ch, lab, size=12, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    box(s, 1.85, uy, 1.2, ch, "prepare:\ntx enqueue", fill=LBLUE, size=10)
+    for i, x in enumerate(xs):
+        end = x + pw
+        if i % 2 == 0:
+            box(s, end, ly, ifs, ch, "TX\nISR", fill=GREY, size=10)
+            box(s, xs[i + 1], ly, pw, ch, "build next TX ahead:\ndescr. + block CRC32",
+                fill=ORANGE, size=10)
+        else:
+            box(s, end, ly, ifs, ch, "RX\nISR", fill=ORANGE, size=10, bold=True)
+            if i + 1 < len(xs):
+                for y1, y2 in ((1.25, 2.43), (ly - 0.05, ly + ch + 0.05)):
+                    line(s, end + ifs, y1, end + ifs, y2, color=RED, width=1,
+                         tail=False, dash=MSO_LINE_DASH_STYLE.DASH)
+    box(s, ev_end + ifs + 0.05, uy, 13.1 - (ev_end + ifs + 0.05), ch,
+        "rx demux,\nack release", fill=LBLUE, size=10)
+
+    text(s, 0.3, 5.45, 6.4, 2.0, [
+        ("RX ISR, inside T_IFS (red dashed: next TX starts)",
+         {"bold": True, "color": NAVY}),
+        ("1. HEC-C check (Control Header), 2. HEC-P check (PDU Header Zone)",
+         {"space": 3}),
+        ("3. CRC32 check per received block (bad block: only it is nacked)",
+         {"space": 2}),
+        ("4. Parse Rx Portion (acks of our blocks) and Tx Portion (descriptors)",
+         {"space": 2}),
+        ("5. Payload window update; patch Rx Portion of the prepared TX, recompute "
+         "HEC-P", {"space": 2}),
+    ], size=12)
+    text(s, 6.85, 5.45, 6.2, 2.0, [
+        ("Scheduling", {"bold": True, "color": NAVY}),
+        ("Payload window up to 4 payloads (HDT Config), 1..16 blocks per payload, "
+         "BlockSize 32..511 octets.", {"space": 3}),
+        ("Per-block CRC32 of the next TX is computed ahead (deferred, during the "
+         "peer packet), not in T_IFS; ULL tx enqueue / rx demux runs between events.",
+         {"space": 2}),
+        ("Emulation: the nRF 2M radio LENGTH field limits an emulated packet to 255 "
+         "octets. PF1 is not implemented yet.", {"space": 2, "color": DGREY}),
+    ], size=12)
+
+
+def slide_pf1_cig_timing(prs):
+    s = new_slide(prs, "HDT packet format 1: CIG timing and CPU scheduling")
+    text(s, 0.3, 0.92, 12.7, 0.3,
+         "One ISO interval, CIG with 2 CISes, sequential arrangement, NSE = 2, "
+         "Central view, not to scale. Interleaved: CIS1 SE1, CIS2 SE1, CIS1 SE2, ...",
+         size=12, color=DGREY)
+    rows = {"C TX": 1.75, "P TX": 2.43, "LLL (ISR)": 3.05, "ULL": 3.63}
+    for lab, yy in rows.items():
+        text(s, 0.3, yy, 1.3, 0.45, lab, size=12, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    cw, ifs, gap = 0.65, 0.3, 0.4
+    se_w = cw + ifs + cw + gap
+    x0 = 2.25
+    ly, uy, ch = rows["LLL (ISR)"], rows["ULL"], 0.45
+    box(s, 1.6, ly, x0 - 1.6, ch, "CIS\nprep", fill=GREY, size=10)
+    box(s, 1.6, uy, x0 - 1.6, ch, "ISO-AL\ntx", fill=LBLUE, size=10)
+    for i in range(4):
+        cis = 1 if i < 2 else 2
+        fill = LBLUE if cis == 1 else GREEN
+        x = x0 + i * se_w
+        text(s, x, 1.42, cw * 2 + ifs, 0.28, "CIS%d SE%d" % (cis, i % 2 + 1), size=11,
+             bold=True, color=NAVY, align=PP_ALIGN.CENTER)
+        box(s, x, 1.75, cw, 0.4, "PF1", fill=fill, size=10)
+        box(s, x + cw + ifs, 2.43, cw, 0.4, "PF1", fill=fill, size=10)
+        text(s, x + cw - 0.1, 2.16, ifs + 0.2, 0.24, "150", size=10, color=RED,
+             align=PP_ALIGN.CENTER)
+        box(s, x + cw + ifs, ly, cw, ch, "TX build\nnext SE", fill=ORANGE, size=10)
+        box(s, x + 2 * cw + ifs, ly, gap, ch, "RX\nISR", fill=ORANGE, size=10,
+            bold=True)
+    # ACL event placed in the ISO interval gap
+    ax = x0 + 4 * se_w + 0.15
+    text(s, ax, 1.42, 1.3, 0.28, "ACL event", size=11, bold=True, color=DGREY,
+         align=PP_ALIGN.CENTER)
+    box(s, ax, 1.75, 0.5, 0.4, "", fill=GREY)
+    box(s, ax + 0.7, 2.43, 0.5, 0.4, "", fill=GREY)
+    box(s, ax + 0.5, ly, 0.2, ch, "", fill=GREY)
+    box(s, ax + 1.2, ly, 0.3, ch, "", fill=GREY)
+    box(s, x0 + 4 * se_w, uy, 12.0 - (x0 + 4 * se_w) - 0.05, ch,
+        "ISO-AL / datapath", fill=LBLUE, size=10)
+    nx = 12.0
+    box(s, nx - 0.4, ly, 0.4, ch, "prep", fill=GREY, size=10)
+    box(s, nx, 1.75, cw, 0.4, "PF1", fill=LBLUE, size=10)
+    text(s, nx - 0.2, 1.42, 1.2, 0.28, "CIS1 SE1", size=11, bold=True, color=NAVY,
+         align=PP_ALIGN.CENTER)
+
+    ay = 4.3
+    line(s, 1.6, ay, 13.0, ay, color=DGREY, width=1)
+    for tx, lab in ((x0, "CIG anchor"), (nx, "next CIG anchor")):
+        line(s, tx, 1.7, tx, ay + 0.08, color=NAVY, width=1, tail=False,
+             dash=MSO_LINE_DASH_STYLE.DASH)
+        text(s, tx - 0.9, ay + 0.08, 1.8, 0.26, lab, size=10, color=DGREY,
+             align=PP_ALIGN.CENTER)
+    line(s, x0, ay + 0.48, nx, ay + 0.48, color=NAVY, width=1, head=True)
+    text(s, x0 + 3.0, ay + 0.5, 4.0, 0.26, "ISO_Interval", size=11, bold=True,
+         color=NAVY, align=PP_ALIGN.CENTER)
+
+    text(s, 0.3, 5.15, 6.4, 2.3, [
+        ("Per subevent (PF1)", {"bold": True, "color": NAVY}),
+        ("Central TX / T_IFS / Peripheral TX, each a PF1 packet carrying up to Max "
+         "CIS Tx / Rx payload window payloads (HDT Config).", {"space": 3}),
+        ("Rx Portion acks per block; unacked payloads are retried in later "
+         "subevents until the Flush Timeout, then flushed.", {"space": 2}),
+        ("Peripheral: RX ISR (HEC-C, HEC-P, block CRCs, Rx / Tx Portion) must end "
+         "within T_IFS; its TX is built ahead.", {"space": 2}),
+    ], size=12)
+    text(s, 6.85, 5.15, 6.2, 2.3, [
+        ("CPU", {"bold": True, "color": NAVY}),
+        ("CIS prepare: channel, AA = HPA, TX build for SE1.", {"space": 3}),
+        ("TX for the next subevent built during the current RX; RX ISR updates "
+         "the payload window.", {"space": 2}),
+        ("ACL event is scheduled in the ISO interval gap when its anchor falls "
+         "there; ULL ISO-AL / datapath (SDU fragmentation, flush, rx PDU to HCI) "
+         "runs between radio events.", {"space": 2}),
+        ("PF1 on CIS is not implemented yet (PF0, window 1 only).",
+         {"space": 2, "color": DGREY}),
+    ], size=12)
+
+
+def _msc_frame(s):
+    lanes = {"CH": 0.95, "CC": 4.3, "AIR": 6.67, "PC": 9.05, "PH": 12.4}
+    names = {"CH": "Central Host", "CC": "Central Controller", "AIR": "(air)",
+             "PC": "Peripheral Controller", "PH": "Peripheral Host"}
+    top, bottom = 1.0, 6.65
+    for k, x in lanes.items():
+        if k == "AIR":
+            text(s, x - 0.6, top, 1.2, 0.35, names[k], size=12, color=DGREY,
+                 align=PP_ALIGN.CENTER)
+            line(s, x, top + 0.4, x, bottom, color=RGBColor(0xAA, 0xAA, 0xAA),
+                 width=0.75, tail=False, dash=MSO_LINE_DASH_STYLE.DASH)
+            continue
+        box(s, x - 0.85, top, 1.7, 0.4, names[k], fill=LBLUE, size=12, bold=True)
+        line(s, x, top + 0.4, x, bottom, color=DGREY, width=1, tail=False)
+    y = [1.5]
+
+    def arrow(a, b, label, both=False, lines_=1, size=12):
+        x1, x2 = lanes[a], lanes[b]
+        lh = 0.22 * lines_
+        text(s, min(x1, x2) + 0.05, y[0], abs(x2 - x1) - 0.1, lh, label.split("\n"),
+             size=size, align=PP_ALIGN.CENTER)
+        line(s, x1, y[0] + lh + 0.02, x2, y[0] + lh + 0.02, head=both)
+
+    def step(dy):
+        y[0] += dy
+
+    def note(a, b, label, fill=GREY, h=0.28, dash=False, size=12):
+        x1, x2 = lanes[a], lanes[b]
+        box(s, x1 - 0.1, y[0], x2 - x1 + 0.2, h, label, fill=fill, size=size,
+            line=DGREY, dash=dash)
+
+    return lanes, y, arrow, step, note
+
+
+def slide_pf1_acl_msc(prs):
+    s = new_slide(prs, "Attaining HDT packet format 1 on ACL: message sequence")
+    lanes, y, arrow, step, note = _msc_frame(s)
+    tag_x = lanes["PC"] + 0.15
+
+    arrow("CH", "CC", "HCI_LE_Set_HDT_Default_Parameters", size=11)
+    arrow("PH", "PC", "HCI_LE_Set_HDT_Default_Parameters", size=11)
+    note("CC", "PC", "(0x00BC) Preferred_Packet_Format = PF1 on both sides",
+         fill=None, size=11)
+    step(0.32)
+    note("CC", "PC", "Connection created (LE 1M / 2M)")
+    step(0.33)
+    arrow("CC", "PC", "LL_FEATURE_REQ / RSP: page 0, bit 63 Extended Feature Set",
+          both=True)
+    step(0.31)
+    arrow("CC", "PC", "LL_FEATURE_EXT_REQ / RSP: page 1, bit 77 HDT, "
+          "bit 82 HDT PF1", both=True)
+    pending(s, tag_x, y[0] - 0.02, "bit 82: pending")
+    step(0.31)
+    arrow("CC", "PC", "LL_HDT_CONFIG_REQ / RSP: payload windows, ACL_RX_Rates,\n"
+          "Max_ACL_RX_Octets_Per_Packet", both=True, lines_=2)
+    step(0.53)
+    note("CC", "PC", "LL_ENC_REQ / RSP, LL_START_ENC (Key Schedule): required, "
+         "omitted here", dash=True, size=11)
+    step(0.33)
+    arrow("CC", "PC", "LL_LENGTH_REQ / RSP [v2], PHY_S = 1 (HDT data length)",
+          both=True)
+    step(0.31)
+    arrow("CH", "CC", "HCI_LE_Set_PHY: TX / RX_PHYs bit 4 HDT,\n"
+          "PHY_Options bits 8..9 = 2 (PF1)", lines_=2, size=11)
+    pending(s, lanes["CC"] + 0.15, y[0] + 0.12, "PF1: pending")
+    step(0.53)
+    arrow("CC", "PC", "LL_PHY_REQ / LL_PHY_RSP (bit 4 HDT)", both=True)
+    step(0.31)
+    arrow("CC", "PC", "LL_PHY_UPDATE_IND [v2]: HDT, Instant, 40-bit HPA")
+    step(0.33)
+    note("CC", "PC", "At Instant: switch to HDT, AA = HPA[31:0], PF1", fill=GREEN)
+    step(0.33)
+    arrow("CC", "CH", "HCI_LE_PHY_Update_Complete (0x05)", size=11)
+    arrow("PC", "PH", "HCI_LE_PHY_Update_Complete (0x05)", size=11)
+    step(0.33)
+    arrow("CH", "CC", "HCI ACL Data", size=11)
+    arrow("CC", "PC", "LL HDT PF1 data packets", both=True)
+    arrow("PC", "PH", "HCI ACL Data", size=11)
+    pending(s, lanes["AIR"] + 0.95, y[0] - 0.04, "PF1: pending")
+
+    text(s, 0.4, 6.75, 12.5, 0.65, [
+        ("Optional for testing: HCI_LE_Set_HDT_Parameters_Test (0x00BD) may force PF1 / "
+         "PHY INT. Dashed: required by the spec, omitted in this emulation.",
+         {"size": 12, "color": DGREY}),
+        ("Orange: not implemented in the Zephyr branch yet; the rest exists with PF0.",
+         {"size": 12, "color": DGREY}),
+    ])
+
+
+def slide_pf1_cig_msc(prs):
+    s = new_slide(prs, "Attaining HDT packet format 1 on a CIG: message sequence")
+    lanes, y, arrow, step, note = _msc_frame(s)
+
+    note("CH", "PH", "Prerequisites as on ACL: feature exchange (bit 77 HDT, bit 82 PF1), "
+         "LL_HDT_CONFIG_REQ / RSP with Max CIS Tx / Rx payload window sizes", size=11)
+    step(0.38)
+    arrow("CH", "CC", "HCI_LE_Set_CIG_Parameters [v2] (0x00B3):\n"
+          "PHY bit 4, payload windows, packet format", lines_=2, size=11)
+    pending(s, lanes["CC"] + 0.15, y[0] + 0.1, "v2: pending")
+    step(0.53)
+    arrow("CH", "CC", "HCI_LE_Create_CIS", size=11)
+    box(s, lanes["CC"] + 0.15, y[0] + 0.0, 1.9, 0.27, "Generate unique HPA",
+        fill=GREEN, size=11, line=DGREY)
+    step(0.35)
+    arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates, Config_ID, payload window\n"
+          "sizes, MIC_Length, packet format PF1", lines_=2, size=11)
+    pending(s, lanes["PC"] + 0.15, y[0] + 0.1, "PF1: pending")
+    step(0.53)
+    arrow("PC", "PH", "HCI_LE_CIS_Request", size=11)
+    step(0.31)
+    arrow("PH", "PC", "HCI_LE_Accept_CIS_Request", size=11)
+    step(0.31)
+    arrow("PC", "CC", "LL_CIS_RSP")
+    step(0.31)
+    arrow("CC", "PC", "LL_CIS_IND [v2]: HPA via AA = HPA[31:0], PCA-H = HPA[39:32]")
+    step(0.35)
+    note("CC", "PC", "At CIS anchor: CIS on HDT with PF1 packets", fill=GREEN)
+    step(0.35)
+    arrow("CC", "CH", "HCI_LE_CIS_Established [v3]", size=11)
+    arrow("PC", "PH", "HCI_LE_CIS_Established [v3]", size=11)
+    pending(s, lanes["AIR"] - 0.475, y[0] - 0.02, "v3: pending")
+    step(0.35)
+    arrow("CH", "CC", "HCI ISO Data", size=11)
+    arrow("CC", "PC", "ISO data, HDT PF1 packets", both=True)
+    arrow("PC", "PH", "HCI ISO Data", size=11)
+
+    text(s, 0.4, 6.75, 12.5, 0.65, [
+        ("Implemented today: HCI_LE_Set_CIG_Parameters with PHY bit 4, LL_CIS_REQ / IND "
+         "[v2] with PF0 and window 1, HCI_LE_CIS_Established with PHY 0x05.",
+         {"size": 12, "color": DGREY}),
+        ("Orange: not implemented in the Zephyr branch yet.",
+         {"size": 12, "color": DGREY}),
+    ])
+
+
 def slide_status(prs):
     s = new_slide(prs, "Status and remaining milestones")
     done = [
@@ -586,6 +911,10 @@ def main():
     slide_formats(prs)
     slide_timeline(prs)
     slide_cpu(prs)
+    slide_pf1_acl_timing(prs)
+    slide_pf1_cig_timing(prs)
+    slide_pf1_acl_msc(prs)
+    slide_pf1_cig_msc(prs)
     slide_status(prs)
     prs.save(out)
     print(out)
