@@ -130,14 +130,14 @@ are handled as a CRC error.
 - [ ] HCI LE Read All Local Supported Features / LE Read All Remote
       Features (optional; Host already has `BT_LE_EXTENDED_FEAT_SET`)
 - [x] M8b: `HCI_LE_Set_HDT_Default_Parameters` (0x00BC, supported
-      commands octet 52 bit 1), per-connection HDT preferences from
+      commands octet 50 bits 5..7 bit 1), per-connection HDT preferences from
       `HCI_LE_Set_PHY` PHY_Options bits 2..9, HDT Configuration Exchange
       (`LL_HDT_CONFIG_REQ/RSP`, 0x42/0x43) queued after the feature
       exchanges; the peer Max_ACL_RX_Octets_Per_Packet caps HDT Tx octets.
       Verified on bsim: both sides exchange window 1, rates HDT2,
       242 octets.
 - [x] M8c: `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
-      (`lll->dle_hdt`), `HCI_LE_Set_Data_Length` [v2] (0x00AA, octet 52
+      (`lll->dle_hdt`), `HCI_LE_Set_Data_Length` [v2] (0x00AA, octet 50 bits 5..7
       bit 3), `HCI_LE_Data_Length_Change` [v2] (0x39, mask bit 56). An HDT
       Data Length Update is queued after the HDT Configuration Exchange
       when the local values differ from refConnDflt (256 octets, 1178 us).
@@ -145,7 +145,7 @@ are handled as a CRC error.
       Max_TX/RX_Octets on HDT is 256). Verified on bsim: both sides reach
       eff 242 octets / 1064 us.
 - [ ] HCI LE Read Maximum / Read Suggested Default / Write Suggested
-      Default Data Length [v2] (optional, octet 52 bits 5..7)
+      Default Data Length [v2] (optional, octet 50 bits 5..7 bits 5..7)
 
 ### M9: Packet formats and rates
 - [ ] PF0 Extended Header (length, NPI, Stop, Link Quality)
@@ -175,3 +175,7 @@ are handled as a CRC error.
 message sequence charts (HCI and LL PDUs), packet format and coverage, CPU
 timing against TX/RX, PDU timeline, measured throughput and milestones. Regenerate with `python3 hdt/slides/make_slides.py` (needs
 python-pptx; PDF via LibreOffice).
+
+- [x] Optional: HCI LE Read All Local/Remote Features (0x0087/0x0088, supported commands
+  octet 47 bits 2..3) under BT_CTLR_EXTENDED_FEAT_SET (selected by HDT). Only pages 0..1
+  are reported. Pending: unit tests, CIS bsim, slides refresh.
