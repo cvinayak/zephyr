@@ -230,6 +230,8 @@ struct bt_hci_cmd_hdr {
 #define BT_LE_FEAT_BIT_HDT_PACKET_FORMAT1       82
 /** HDT Link Quality Feedback feature bit */
 #define BT_LE_FEAT_BIT_HDT_LINK_QUALITY_FEEDBACK 83
+#define BT_LE_FEAT_BIT_HDT_ISO_BROADCASTER      84
+#define BT_LE_FEAT_BIT_HDT_SYNC_RECEIVER        85
 
 #define BT_LE_FEAT_TEST(feat, n)                (feat[(n) >> 3] & \
 						 BIT((n) & 7))
@@ -1783,6 +1785,18 @@ struct bt_hci_cp_le_set_default_phy {
 #define BT_HCI_LE_PHY_CODED_ANY                 0x00
 #define BT_HCI_LE_PHY_CODED_S2                  0x01
 #define BT_HCI_LE_PHY_CODED_S8                  0x02
+#define BT_HCI_LE_PHY_CODED_MASK                0x0003
+#define BT_HCI_LE_PHY_OPT_HDT2                  BIT(2)
+#define BT_HCI_LE_PHY_OPT_HDT3                  BIT(3)
+#define BT_HCI_LE_PHY_OPT_HDT4                  BIT(4)
+#define BT_HCI_LE_PHY_OPT_HDT6                  BIT(5)
+#define BT_HCI_LE_PHY_OPT_HDT7_5                BIT(6)
+#define BT_HCI_LE_PHY_OPT_HDT_MIC_64            BIT(7)
+#define BT_HCI_LE_PHY_OPT_HDT_PF_MASK           (BIT(8) | BIT(9))
+#define BT_HCI_LE_PHY_OPT_HDT_PF_ANY            0x0000
+#define BT_HCI_LE_PHY_OPT_HDT_PF0               BIT(8)
+#define BT_HCI_LE_PHY_OPT_HDT_PF1               BIT(9)
+#define BT_HCI_LE_PHY_OPT_KEY_REFRESH           BIT(10)
 
 /** Prefer the HDT2 rate when transmitting on the LE HDT PHY (PHY_Options bit 2) */
 #define BT_HCI_LE_PHY_OPT_HDT2                  BIT(2)
