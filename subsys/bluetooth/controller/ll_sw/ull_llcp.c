@@ -489,6 +489,11 @@ void ull_llcp_init(struct ll_conn *conn)
 	memset(&conn->llcp.fex, 0, sizeof(conn->llcp.fex));
 	conn->llcp.fex.features_used = ll_feat_get();
 
+#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+	/* Reset the cached peer feature page 1 (PROC_FEATURE_PAGE_EXCHANGE) */
+	memset(&conn->llcp.fpe, 0, sizeof(conn->llcp.fpe));
+#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	/* Reset encryption related state */
 	conn->lll.enc_tx = 0U;
