@@ -103,13 +103,9 @@ struct lll_conn_iso_stream {
 		 */
 		uint8_t hpa[PDU_HPA_SIZE];
 
-		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
-		uint8_t sn:3;
-		uint8_t nesn:3;
-
-		/* Invalid Packet Format received, terminate the CIS */
-		uint8_t fmt_err:1;
-
+		/* Members written in ULL context. They do not share a storage
+		 * unit with the members written in LLL context.
+		 */
 		/* Rate Indicator of transmitted packets */
 		uint8_t ri:3;
 		/* Transmit and receive rates are emulated using the 4 Mbps
@@ -117,6 +113,18 @@ struct lll_conn_iso_stream {
 		 */
 		uint8_t tx_4m:1;
 		uint8_t rx_4m:1;
+		uint8_t :0;
+
+		/* Members written in LLL context */
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+		uint8_t :0;
+
+		/* Invalid Packet Format received, terminate the CIS. Set in LLL
+		 * context and cleared in ULL context.
+		 */
+		uint8_t fmt_err;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

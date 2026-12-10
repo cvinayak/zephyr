@@ -126,6 +126,11 @@ static int prepare_cb(struct lll_prepare_param *p)
 	/* Reset connection event global variables */
 	lll_conn_prepare_reset();
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Latch PHYs used in this connection event */
+	lll_conn_phy_event_latch(lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* Calculate the current event latency */
 	lll->lazy_prepare = p->lazy;
 	lll->latency_event = lll->latency_prepare + lll->lazy_prepare;
@@ -228,7 +233,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 #endif /* CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	if (lll->phy_rx == PHY_HDT) {
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
 		/* LE HDT PHY uses the HDT Packet Address as access address */
 		radio_aa_set(lll->hdt.hpa);
 	} else

@@ -2453,13 +2453,14 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	if ((lll->phy_tx == PHY_HDT) &&
+	/* Called in LLL context, use the PHY of the current connection event */
+	if (LLL_CONN_PHY_TX_HDT(lll) &&
 	    (max_tx_octets > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
 		max_tx_octets = PDU_HDT_EMU_PAYLOAD_SIZE_MAX;
 	}
 
 	/* Peer Max_ACL_RX_Octets_Per_Packet, one payload per packet */
-	if (lll->phy_tx == PHY_HDT) {
+	if (LLL_CONN_PHY_TX_HDT(lll)) {
 		const struct ll_conn *conn = HDR_LLL2ULL(lll);
 		uint16_t peer_max_rx_octets = conn->llcp.hdt_cfg.max_acl_rx_octets;
 

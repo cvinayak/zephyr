@@ -197,6 +197,16 @@ void lll_conn_prepare_reset(void)
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+void lll_conn_phy_event_latch(struct lll_conn *lll)
+{
+	lll->hdt.phy_tx_event = lll->phy_tx;
+	lll->hdt.phy_rx_event = lll->phy_rx;
+	lll->hdt.ri_event = lll->hdt.ri;
+	lll->hdt.emu_4m_event = lll->hdt.emu_4m;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
 void lll_conn_chan_map_update(struct lll_conn *lll, uint16_t event_counter)
 {
@@ -457,7 +467,7 @@ void lll_conn_isr_rx(void *param)
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	hdt_rx_fmt_err = false;
-	if (crc_ok && (lll->phy_rx == PHY_HDT)) {
+	if (crc_ok && LLL_CONN_PHY_RX_HDT(lll)) {
 		enum lll_hdt_rx_result result;
 
 		/* Check HPA-A, HEC-C and CRC-32, and convert to Data PDU */
@@ -1101,7 +1111,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 			.ll_id = pdu_data_tx->ll_id,
 			.len = pdu_data_tx->len,
 			.md_cie = pdu_data_tx->md,
-			.ri = lll->hdt.ri,
+			.ri = lll->hdt.ri_event,
 			.snr = LLL_HDT_SNR_NONE,
 			.stop = stop ? 1U : 0U,
 		};
@@ -1165,7 +1175,7 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* Flow control STOP, only payloads with LLID 0b11 are transmitted */
 	lll->hdt.held = 0U;
-	if (!lll->empty && link && (lll->phy_tx == PHY_HDT) && (lll->hdt.stop != 0U)) {
+	if (!lll->empty && link && LLL_CONN_PHY_TX_HDT(lll) && (lll->hdt.stop != 0U)) {
 		p = (void *)(tx->pdu + lll->packet_tx_head_offset);
 		if ((lll->packet_tx_head_offset != 0U) || (p->ll_id != PDU_DATA_LLID_CTRL)) {
 			lll->hdt.held = 1U;
@@ -1181,6 +1191,15 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 
 	if (lll->empty || !link) {
 		lll->empty = 1U;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Empty PDU on a GFSK PHY uses CurrentPayloadNumber, it can be
+		 * acknowledged by the peer after a PHY update to LE HDT PHY.
+		 */
+		if (!LLL_CONN_PHY_TX_HDT(lll)) {
+			lll->hdt.sent = 1U;
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		p = (void *)radio_pkt_empty_get();
 		if (link || FORCE_MD_CNT_GET()) {
@@ -1352,7 +1371,7 @@ static uint16_t max_rx_octets_get(struct lll_conn *lll)
 	max_rx_octets = lll->dle.eff.max_rx_octets;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	if (lll->phy_rx == PHY_HDT) {
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
 		max_rx_octets = lll->dle_hdt.eff.max_rx_octets;
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -1393,7 +1412,7 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 	bool is_new;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-	if (lll->phy_rx == PHY_HDT) {
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
 		uint8_t ack_mask;
 		uint8_t ack_cnt;
 
@@ -1418,11 +1437,15 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 		is_new = (hdt_rx_hdr.is_short == 0U) && (hdt_rx_hdr.npi == 0U) &&
 			 (hdt_rx_hdr.sn == lll->hdt.nesn);
 
-		/* Short format transmitted has no payload to be acknowledged */
+		/* Short format transmitted has no payload to be acknowledged,
+		 * an Empty PDU sent on a GFSK PHY before the PHY update and not
+		 * received by the peer is not resent.
+		 */
 		if (!is_ack && (lll->empty != 0U)) {
 			struct pdu_data *pdu_data_tx;
 
 			lll->empty = 0U;
+			lll->hdt.sent = 0U;
 
 			pdu_data_tx = (void *)radio_pkt_empty_get();
 			if (IS_ENABLED(CONFIG_BT_CENTRAL) && !lll->role &&
