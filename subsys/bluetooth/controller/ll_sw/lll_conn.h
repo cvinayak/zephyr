@@ -160,7 +160,7 @@ struct lll_conn {
 			uint8_t latency_enabled:1;
 
 #if defined(CONFIG_BT_CTLR_PHY)
-			uint8_t phy_rx_event:4;
+			uint8_t phy_rx_event:5;
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
@@ -217,11 +217,23 @@ struct lll_conn {
 #endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	uint8_t phy_tx:4;
+	uint8_t phy_tx:5;
 	uint8_t phy_flags:1;
-	uint8_t phy_tx_time:4;
-	uint8_t phy_rx:4;
+	uint8_t phy_tx_time:5;
+	uint8_t phy_rx:5;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	struct {
+		/* HDT Packet Address, valid when hpa_valid is set */
+		uint8_t hpa[PDU_HPA_SIZE];
+		uint8_t hpa_valid:1;
+
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+	} hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	MEMQ_DECLARE(tx);
 	memq_link_t link_tx;

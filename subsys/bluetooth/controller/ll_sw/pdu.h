@@ -9,7 +9,7 @@
  * PDU fields sizes
  */
 
-#define PDU_PREAMBLE_SIZE(phy) ((((phy) & PHY_4M) != 0U) ? 2U : ((phy) & 0x3))
+#define PDU_PREAMBLE_SIZE(phy) (((PHY_GFSK(phy) & PHY_4M) != 0U) ? 2U : (PHY_GFSK(phy) & 0x3))
 #define PDU_ACCESS_ADDR_SIZE   4
 #define PDU_HEADER_SIZE        2
 #define PDU_MIC_SIZE           4
@@ -32,7 +32,7 @@
 #define ADVA_OFFSET   0
 #define TGTA_OFFSET   (ADVA_OFFSET + BDADDR_SIZE)
 
-#define BYTES2US(bytes, phy) (((bytes)<<3)/BIT((phy&0x3)>>1))
+#define BYTES2US(bytes, phy) (((bytes)<<3)/BIT((PHY_GFSK(phy) & 0x3)>>1))
 
 /* Advertisement channel minimum payload size */
 #define PDU_AC_PAYLOAD_SIZE_MIN 1
@@ -229,9 +229,11 @@
  * hence the PHY is only selected when both peers support it.
  */
 #define PHY_4M           BIT(3)
+#define PHY_HDT          BIT(4)
 
 /* Bit rate as power of two of 1 Mbps, uncoded PHYs */
 #define PDU_PHY_RATE_SHIFT(phy) ((((phy) & PHY_2M) >> 1) | (((phy) & PHY_4M) >> 2))
+
 #define PHY_FLAGS_UNUSED 0U
 #define PHY_FLAGS_S2     0U
 #define PHY_FLAGS_S8     BIT(0)
@@ -249,6 +251,24 @@
 
 /* Frame Space Update, maximum frame space in microseconds */
 #define FSU_FRAME_SPACE_MAX_US 10000U
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* LE HDT PHY packets are transmitted using the LE 2M PHY radio mode. In
+ * addition to the LE 2M PHY packet fields, an LE HDT PHY packet carries the
+ * Control Header, the PDU Header Zone Initial Portion and a 32-bit CRC.
+ */
+#define PDU_HDT_CTRL_HDR_SIZE  8U
+#define PDU_HDT_INIT_SIZE      1U
+#define PDU_HDT_CRC_SIZE       4U
+#define PDU_HDT_OVERHEAD_SIZE  (PDU_HDT_CTRL_HDR_SIZE + PDU_HDT_INIT_SIZE + \
+				PDU_HDT_CRC_SIZE)
+#define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? PHY_2M : (phy))
+#define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
+				PDU_HDT_OVERHEAD_SIZE : 0U)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define PHY_GFSK(phy)          (phy)
+#define PDU_HDT_EXTRA(phy)     0U
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 /* Macros for getting/setting did/sid from pdu_adv_adi */
 #define PDU_ADV_ADI_DID_GET(adi) ((adi)->did_sid_packed[0] | \
@@ -295,10 +315,11 @@
 					  (((PDU_PREAMBLE_SIZE(phy) + \
 					     (PDU_ACCESS_ADDR_SIZE) + \
 					     (PDU_HEADER_SIZE) + \
+					     PDU_HDT_EXTRA(phy) + \
 					     (octets) + \
 					     (mic) + \
 					     (PDU_CRC_SIZE)) << 3) / \
-					   BIT(PDU_PHY_RATE_SHIFT(phy))))
+					   BIT(PDU_PHY_RATE_SHIFT(PHY_GFSK(phy)))))
 
 #define PDU_MAX_US(octets, mic, phy)     PDU_US((octets), (mic), (phy), \
 						PHY_FLAGS_S8)
@@ -307,10 +328,11 @@
 #define PDU_US(octets, mic, phy, cs)     (((PDU_PREAMBLE_SIZE(phy) + \
 					    (PDU_ACCESS_ADDR_SIZE) + \
 					    (PDU_HEADER_SIZE) + \
+					    PDU_HDT_EXTRA(phy) + \
 					    (octets) + \
 					    (mic) + \
 					    (PDU_CRC_SIZE)) << 3) / \
-					  BIT(PDU_PHY_RATE_SHIFT(phy)))
+					  BIT(PDU_PHY_RATE_SHIFT(PHY_GFSK(phy))))
 
 #define PDU_MAX_US(octets, mic, phy)     PDU_US((octets), (mic), (phy), 0)
 #endif /* !CONFIG_BT_CTLR_PHY_CODED */
@@ -594,6 +616,13 @@ enum pdu_data_llctrl_type {
 	PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP = 0x3C,
 	PDU_DATA_LLCTRL_TYPE_CONN_RATE_REQ = 0x3E,
 	PDU_DATA_LLCTRL_TYPE_CONN_RATE_IND = 0x3F,
+	PDU_DATA_LLCTRL_TYPE_ENC_ECDH_REQ = 0x40,
+	PDU_DATA_LLCTRL_TYPE_ENC_ECDH_RSP = 0x41,
+	PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ = 0x42,
+	PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP = 0x43,
+	PDU_DATA_LLCTRL_TYPE_HDT_LQF_REPORTING_IND = 0x44,
+	PDU_DATA_LLCTRL_TYPE_CIG_CONFIG_REQ = 0x45,
+	PDU_DATA_LLCTRL_TYPE_CIG_CONFIG_RSP = 0x46,
 	PDU_DATA_LLCTRL_TYPE_UNUSED = 0xFF
 };
 
@@ -787,6 +816,47 @@ struct pdu_data_llctrl_phy_upd_ind {
 	uint16_t instant;
 } __packed;
 
+/* Refresh and MIC_Length flags of the [v2] LL_PHY_REQ, LL_PHY_RSP and
+ * LL_PHY_UPDATE_IND PDUs
+ */
+#define PDU_PHY_FLAGS_REFRESH    BIT(0)
+#define PDU_PHY_FLAGS_MIC_LENGTH BIT(1)
+
+struct pdu_data_llctrl_phy_req_v2 {
+	uint8_t tx_phys;
+	uint8_t rx_phys;
+	uint8_t flags;
+} __packed;
+
+struct pdu_data_llctrl_phy_rsp_v2 {
+	uint8_t tx_phys;
+	uint8_t rx_phys;
+	uint8_t flags;
+} __packed;
+
+/* HDT Packet Address size, in octets */
+#define PDU_HPA_SIZE 5U
+
+struct pdu_data_llctrl_phy_upd_ind_v2 {
+	uint8_t  c_to_p_phy;
+	uint8_t  p_to_c_phy;
+	uint16_t instant;
+	uint8_t  addr[PDU_HPA_SIZE];
+	uint8_t  flags;
+} __packed;
+
+struct pdu_data_llctrl_hdt_config_req {
+	uint8_t  window_sizes;
+	uint16_t acl_rx_rates;
+	uint16_t max_acl_rx_octets;
+} __packed;
+
+struct pdu_data_llctrl_hdt_config_rsp {
+	uint8_t  window_sizes;
+	uint16_t acl_rx_rates;
+	uint16_t max_acl_rx_octets;
+} __packed;
+
 struct pdu_data_llctrl_min_used_chans_ind {
 	uint8_t phys;
 	uint8_t min_used_chans;
@@ -974,6 +1044,11 @@ struct pdu_data_llctrl {
 		struct pdu_data_llctrl_phy_req phy_req;
 		struct pdu_data_llctrl_phy_rsp phy_rsp;
 		struct pdu_data_llctrl_phy_upd_ind phy_upd_ind;
+		struct pdu_data_llctrl_phy_req_v2 phy_req_v2;
+		struct pdu_data_llctrl_phy_rsp_v2 phy_rsp_v2;
+		struct pdu_data_llctrl_phy_upd_ind_v2 phy_upd_ind_v2;
+		struct pdu_data_llctrl_hdt_config_req hdt_config_req;
+		struct pdu_data_llctrl_hdt_config_rsp hdt_config_rsp;
 		struct pdu_data_llctrl_min_used_chans_ind min_used_chans_ind;
 		struct pdu_data_llctrl_cte_req cte_req;
 		struct pdu_data_llctrl_cte_rsp cte_rsp;
