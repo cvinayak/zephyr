@@ -17,6 +17,8 @@ uint16_t ull_conn_default_tx_octets_get(void);
 uint16_t ull_conn_default_tx_time_get(void);
 uint8_t ull_conn_default_phy_tx_get(void);
 uint8_t ull_conn_default_phy_rx_get(void);
+bool ull_conn_hpa_is_valid(const uint8_t *hpa);
+void ull_conn_hpa_generate(uint8_t *hpa);
 void ull_conn_default_past_param_set(uint8_t mode, uint16_t skip, uint16_t timeout,
 				     uint8_t cte_type);
 struct past_params ull_conn_default_past_param_get(void);
