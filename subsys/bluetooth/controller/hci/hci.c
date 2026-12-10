@@ -2935,19 +2935,22 @@ static void le_read_phy(struct net_buf *buf, struct net_buf **evt)
 static void le_set_default_phy(struct net_buf *buf, struct net_buf **evt)
 {
 	struct bt_hci_cp_le_set_default_phy *cmd = (void *)buf->data;
+	uint8_t any_phys;
 	uint8_t status;
 
+	any_phys = 0x07;
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M)) {
+		any_phys |= PHY_4M;
+	}
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT)) {
+		any_phys |= BT_HCI_LE_PHY_PREFER_HDT;
+	}
+
 	if (cmd->all_phys & BT_HCI_LE_PHY_TX_ANY) {
-		cmd->tx_phys = 0x07;
-		if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M)) {
-			cmd->tx_phys |= PHY_4M;
-		}
+		cmd->tx_phys = any_phys;
 	}
 	if (cmd->all_phys & BT_HCI_LE_PHY_RX_ANY) {
-		cmd->rx_phys = 0x07;
-		if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M)) {
-			cmd->rx_phys |= PHY_4M;
-		}
+		cmd->rx_phys = any_phys;
 	}
 
 	status = ll_phy_default_set(cmd->tx_phys, cmd->rx_phys);
@@ -2976,6 +2979,9 @@ static void le_set_phy(struct net_buf *buf, struct net_buf **evt)
 	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M)) {
 		mask_phys |= PHY_4M;
 	}
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT)) {
+		mask_phys |= BT_HCI_LE_PHY_PREFER_HDT;
+	}
 
 	if (cmd->all_phys & BT_HCI_LE_PHY_TX_ANY) {
 		cmd->tx_phys |= mask_phys;
@@ -2997,6 +3003,11 @@ static void le_set_phy(struct net_buf *buf, struct net_buf **evt)
 		return;
 	}
 
+	/* Only the LE Coded PHY coding preference is used, the LE HDT PHY
+	 * rate, MIC length and packet format preferences are ignored as the
+	 * Controller may override them.
+	 */
+	phy_opts &= BT_HCI_LE_PHY_CODED_MASK;
 	if (phy_opts & 0x03) {
 		phy_opts -= 1U;
 		phy_opts &= 1;

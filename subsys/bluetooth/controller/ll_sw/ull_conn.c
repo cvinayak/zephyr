@@ -2145,6 +2145,11 @@ static int init_reset(void)
 	default_phy_tx |= PHY_4M;
 	default_phy_rx |= PHY_4M;
 #endif /* CONFIG_BT_CTLR_PHY_4M */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	default_phy_tx |= PHY_HDT;
+	default_phy_rx |= PHY_HDT;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
