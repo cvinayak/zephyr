@@ -304,6 +304,9 @@ struct proc_ctx {
 #if defined(CONFIG_BT_PERIPHERAL)
 			uint32_t host_request_to;
 #endif /* defined(CONFIG_BT_PERIPHERAL) */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint8_t  pca_h;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_CENTRAL_ISO)
 			uint32_t cig_sync_delay;
 			uint32_t cis_sync_delay;
@@ -323,6 +326,9 @@ struct proc_ctx {
 			uint8_t  c_ft;
 			uint8_t  p_ft;
 			uint8_t  aa[4];
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint32_t se_length;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* defined(CONFIG_BT_CTLR_CENTRAL_ISO) */
 		} cis_create;
 

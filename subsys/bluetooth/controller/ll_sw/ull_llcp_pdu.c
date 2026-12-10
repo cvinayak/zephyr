@@ -924,6 +924,14 @@ void llcp_pdu_decode_cis_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 {
 	ctx->data.cis_create.conn_event_count =
 		sys_le16_to_cpu(pdu->llctrl.cis_ind.conn_event_count);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* PCA-H is present in LL_CIS_IND [v2] */
+	if (pdu->len >= PDU_DATA_LLCTRL_LEN(cis_ind_v2)) {
+		ctx->data.cis_create.pca_h = pdu->llctrl.cis_ind_v2.pca_h;
+	} else {
+		ctx->data.cis_create.pca_h = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	/* The remainder of the cis ind is decoded by ull_peripheral_iso_setup, so
 	 * no need to do it here too
 	 */
@@ -982,6 +990,25 @@ void llcp_pdu_encode_cis_req(struct proc_ctx *ctx, struct pdu_data *pdu)
 				  (ctx->data.cis_create.framed << 7);
 	p->p_max_sdu[0] = ctx->data.cis_create.p_max_sdu & 0xFF;
 	p->p_max_sdu[1] = (ctx->data.cis_create.p_max_sdu >> 8) & 0x0F;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LL_CIS_REQ [v2] is used when the CIS is on the LE HDT PHY */
+	if (ctx->data.cis_create.c_phy == PHY_HDT) {
+		struct pdu_data_llctrl_cis_req_v2 *p2 = &pdu->llctrl.cis_req_v2;
+
+		pdu->len = PDU_DATA_LLCTRL_LEN(cis_req_v2);
+
+		/* Only the HDT2 rate, packet format 0, a Payload Window Size of
+		 * 1 (encoded as 0), no Packet Configuration and no MIC.
+		 */
+		p2->rates_c_to_p = sys_cpu_to_le16(PDU_CIS_REQ_RATE_HDT2);
+		p2->rates_p_to_c = sys_cpu_to_le16(PDU_CIS_REQ_RATE_HDT2);
+		p2->config_id = 0U;
+		p2->tl_group_id = 0U;
+		p2->pws_mic = 0U;
+		sys_put_le24(ctx->data.cis_create.se_length, p2->se_length);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 
 void llcp_pdu_decode_cis_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
@@ -1033,6 +1060,14 @@ void llcp_pdu_encode_cis_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	sys_put_le24(ctx->data.cis_create.cis_sync_delay, p->cis_sync_delay);
 
 	p->conn_event_count = sys_cpu_to_le16(ctx->data.cis_create.conn_event_count);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LL_CIS_IND [v2] is used when the CIS is on the LE HDT PHY */
+	if (ctx->data.cis_create.c_phy == PHY_HDT) {
+		pdu->len = PDU_DATA_LLCTRL_LEN(cis_ind_v2);
+		pdu->llctrl.cis_ind_v2.pca_h = ctx->data.cis_create.pca_h;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO */
 

@@ -60,10 +60,16 @@
 #define STREAMS_PER_GROUP CONFIG_BT_CTLR_CONN_ISO_STREAMS_PER_GROUP
 
 #if defined(CONFIG_BT_CTLR_PHY_CODED)
-#define PHY_VALID_MASK (BT_HCI_ISO_PHY_VALID_MASK)
+#define PHY_VALID_MASK_GFSK (BT_HCI_ISO_PHY_VALID_MASK)
 #else
-#define PHY_VALID_MASK (BT_HCI_ISO_PHY_VALID_MASK & ~BIT(2))
+#define PHY_VALID_MASK_GFSK (BT_HCI_ISO_PHY_VALID_MASK & ~BIT(2))
 #endif
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define PHY_VALID_MASK (PHY_VALID_MASK_GFSK | PHY_HDT)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define PHY_VALID_MASK (PHY_VALID_MASK_GFSK)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 /* CIS Create Procedure uses 3 PDU transmissions, and one connection interval to process the LLCP
  * requested, hence ideally set the minimum relative instant not less than 4. I.e. the CIS_REQ PDU
@@ -824,9 +830,22 @@ void ll_cis_create(uint16_t cis_handle, uint16_t acl_handle)
 	cis = ll_conn_iso_stream_get(cis_handle);
 	cis->lll.acl_handle = acl_handle;
 
-	/* Create access address */
-	err = util_aa_le32(cis->lll.access_addr);
-	LL_ASSERT_DBG(!err);
+	if (false) {
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if (cis->lll.tx.phy == PHY_HDT) {
+		/* Create a new HPA, unique among the ACL and CIS HPAs, the
+		 * Access Address is the lower 32 bits of the HPA.
+		 */
+		ull_conn_hpa_generate(cis->lll.hdt.hpa);
+		memcpy(cis->lll.access_addr, cis->lll.hdt.hpa, sizeof(cis->lll.access_addr));
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	} else {
+		/* Create access address */
+		err = util_aa_le32(cis->lll.access_addr);
+		LL_ASSERT_DBG(!err);
+	}
 
 	/* Initialize stream states */
 	cis->established = 0;
@@ -1047,6 +1066,10 @@ uint8_t ull_central_iso_setup(uint16_t cis_handle,
 	cis->lll.tifs_us = conn->lll.tifs_cis_us;
 	cis->lll.sn = 0U;
 	cis->lll.nesn = 0U;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	cis->lll.hdt.sn = 0U;
+	cis->lll.hdt.nesn = 0U;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	cis->lll.cie = 0U;
 	cis->lll.npi = 0U;
 	cis->lll.flush = LLL_CIS_FLUSH_NONE;
@@ -1498,6 +1521,15 @@ static uint8_t ll_cis_parameters_validate(uint8_t cis_idx, uint8_t cis_id,
 	    !p_phy || ((p_phy & ~PHY_VALID_MASK) != 0U)) {
 		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Both directions on the LE HDT PHY, or both on GFSK PHYs */
+	if (((c_phy & PHY_HDT) != 0U) || ((p_phy & PHY_HDT) != 0U)) {
+		if ((c_phy != PHY_HDT) || (p_phy != PHY_HDT)) {
+			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (cis_idx >= STREAMS_PER_GROUP) {
 		return BT_HCI_ERR_CONN_LIMIT_EXCEEDED;

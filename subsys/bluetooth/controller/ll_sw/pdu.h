@@ -927,6 +927,34 @@ struct pdu_data_llctrl_cis_req {
 	uint16_t conn_event_count;
 } __packed;
 
+/* LL_CIS_REQ [v2] and above Rates field bits for the LE HDT PHY */
+#define PDU_CIS_REQ_RATE_HDT2 BIT(0)
+
+/* LL_CIS_REQ [v2] and above fields following the [v1] fields */
+struct pdu_data_llctrl_cis_req_v2 {
+	struct pdu_data_llctrl_cis_req v1;
+	uint16_t rates_c_to_p;
+	uint16_t rates_p_to_c;
+	uint8_t  config_id;
+	/* tl_group_id:5
+	 * rfu:3
+	 */
+	uint8_t  tl_group_id;
+	/* payload_window_size_c_to_p:2
+	 * payload_window_size_p_to_c:2
+	 * mic_length:1
+	 * rfu:3
+	 */
+	uint8_t  pws_mic;
+	uint8_t  se_length[3];
+} __packed;
+
+#define PDU_CIS_REQ_TL_GROUP_ID_MASK BIT_MASK(5)
+#define PDU_CIS_REQ_PWS_C_TO_P_MASK  BIT_MASK(2)
+#define PDU_CIS_REQ_PWS_P_TO_C_POS   2U
+#define PDU_CIS_REQ_PWS_P_TO_C_MASK  BIT_MASK(2)
+#define PDU_CIS_REQ_MIC_LENGTH       BIT(4)
+
 struct pdu_data_llctrl_cis_rsp {
 	uint8_t  cis_offset_min[3];
 	uint8_t  cis_offset_max[3];
@@ -939,6 +967,12 @@ struct pdu_data_llctrl_cis_ind {
 	uint8_t  cig_sync_delay[3];
 	uint8_t  cis_sync_delay[3];
 	uint16_t conn_event_count;
+} __packed;
+
+/* LL_CIS_IND [v2] has PCA-H following the [v1] fields */
+struct pdu_data_llctrl_cis_ind_v2 {
+	struct pdu_data_llctrl_cis_ind v1;
+	uint8_t  pca_h;
 } __packed;
 
 struct pdu_data_llctrl_cis_terminate_ind {
@@ -1056,8 +1090,13 @@ struct pdu_data_llctrl {
 		struct pdu_data_llctrl_cte_rsp cte_rsp;
 		struct pdu_data_llctrl_clock_accuracy_req clock_accuracy_req;
 		struct pdu_data_llctrl_clock_accuracy_rsp clock_accuracy_rsp;
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+		struct pdu_data_llctrl_cis_req cis_req;
+#endif /* CONFIG_BT_CTLR_CONN_ISO */
+		struct pdu_data_llctrl_cis_req_v2 cis_req_v2;
 		struct pdu_data_llctrl_cis_rsp cis_rsp;
 		struct pdu_data_llctrl_cis_ind cis_ind;
+		struct pdu_data_llctrl_cis_ind_v2 cis_ind_v2;
 		struct pdu_data_llctrl_cis_terminate_ind cis_terminate_ind;
 		struct pdu_data_llctrl_subrate_req subrate_req;
 		struct pdu_data_llctrl_subrate_ind subrate_ind;
@@ -1066,9 +1105,6 @@ struct pdu_data_llctrl {
 		struct pdu_data_llctrl_conn_rate_ind conn_rate_ind;
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 		/* Larger than conn_param_rsp: only with their feature, as they size the maximum */
-#if defined(CONFIG_BT_CTLR_CONN_ISO)
-		struct pdu_data_llctrl_cis_req cis_req;
-#endif /* CONFIG_BT_CTLR_CONN_ISO */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER) || defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 		struct pdu_data_llctrl_periodic_sync_ind periodic_sync_ind;
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER || CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER */

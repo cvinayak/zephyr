@@ -24,8 +24,9 @@ struct lll_conn_iso_stream_rxtx {
 	uint64_t max_pdu:8;        /* Maximum PDU size */
 	uint64_t ft:8;             /* Flush timeout (FT) */
 	uint64_t bn:4;             /* Burst number (BN) */
-	uint64_t phy:3;            /* PHY */
-	uint64_t rfu0:1;
+	uint64_t rfu0:4;
+
+	uint8_t phy;              /* PHY, including the LE HDT PHY */
 
 	uint8_t bn_curr:5;        /* Current burst number, which is BN + 1
 				   * once the burst is done, so one bit
@@ -75,6 +76,19 @@ struct lll_conn_iso_stream {
 	 */
 	uint8_t active_prepare:1;
 	uint8_t datapath_ready_rx:1;/* 1 if datapath for RX is ready */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	struct {
+		/* HDT Packet Address, Access Address in hpa[0..3] and PCA-H in
+		 * hpa[4], used when the CIS is on the LE HDT PHY.
+		 */
+		uint8_t hpa[PDU_HPA_SIZE];
+
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+	} hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if !defined(CONFIG_BT_CTLR_JIT_SCHEDULING)
 	/* A CIS LLL is active and prepared in a CIG radio event when ACL instant has passed

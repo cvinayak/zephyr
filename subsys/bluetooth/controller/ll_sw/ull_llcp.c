@@ -895,6 +895,20 @@ uint8_t ull_cp_cis_create(struct ll_conn *conn, struct ll_conn_iso_stream *cis)
 	ctx->data.cis_create.c_ft = cis->lll.tx.ft;
 	ctx->data.cis_create.p_ft = cis->lll.rx.ft;
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (cis->lll.tx.phy == PHY_HDT) {
+		const uint8_t enc_tx = (cis->lll.tx.bn != 0U) && (cis->lll.tx.max_pdu != 0U);
+		const uint8_t enc_rx = (cis->lll.rx.bn != 0U) && (cis->lll.rx.max_pdu != 0U);
+
+		ctx->data.cis_create.pca_h = cis->lll.hdt.hpa[PDU_HPA_SIZE - 1U];
+		ctx->data.cis_create.se_length =
+			PDU_CIS_MAX_US(cis->lll.tx.max_pdu, enc_tx, cis->lll.tx.phy) +
+			EVENT_IFS_US +
+			PDU_CIS_MAX_US(cis->lll.rx.max_pdu, enc_rx, cis->lll.rx.phy) +
+			EVENT_MSS_US;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* ctx->data.cis_create.conn_event_count will be filled when Tx PDU is
 	 * enqueued.
 	 */

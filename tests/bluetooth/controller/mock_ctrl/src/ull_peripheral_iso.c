@@ -55,7 +55,7 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 	return 0;
 }
 
-uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind,
+uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind, uint8_t pca_h,
 				 uint8_t cig_id, uint16_t cis_handle)
 {
 	return 0;

@@ -2646,6 +2646,7 @@ struct bt_hci_rp_le_read_iso_tx_sync {
 #define BT_HCI_ISO_CIS_ID_VALID_MAX             0xEF
 #define BT_HCI_ISO_MAX_SDU_VALID_MASK           0x0FFF
 #define BT_HCI_ISO_PHY_VALID_MASK               0x07
+#define BT_HCI_ISO_PHY_HDT                      BIT(4)
 #define BT_HCI_ISO_INTERVAL_MIN                 0x0004
 #define BT_HCI_ISO_INTERVAL_MAX                 0x0C80
 

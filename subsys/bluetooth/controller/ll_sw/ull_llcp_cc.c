@@ -297,6 +297,31 @@ static void rp_cc_state_idle(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 					    struct pdu_data *pdu)
 {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	const bool c_hdt = (pdu->llctrl.cis_req.c_phy == PHY_HDT);
+	const bool p_hdt = (pdu->llctrl.cis_req.p_phy == PHY_HDT);
+
+	if (c_hdt || p_hdt) {
+		const struct pdu_data_llctrl_cis_req_v2 *req = &pdu->llctrl.cis_req_v2;
+
+		/* Both directions on the LE HDT PHY, LL_CIS_REQ [v2] or above,
+		 * the HDT2 rate in each direction with data, and no packet
+		 * format 1 features (Payload Window Size of 1, no MIC).
+		 */
+		if (!c_hdt || !p_hdt ||
+		    (pdu->len < PDU_DATA_LLCTRL_LEN(cis_req_v2)) ||
+		    ((req->v1.c_bn != 0U) &&
+		     ((sys_le16_to_cpu(req->rates_c_to_p) & PDU_CIS_REQ_RATE_HDT2) == 0U)) ||
+		    ((req->v1.p_bn != 0U) &&
+		     ((sys_le16_to_cpu(req->rates_p_to_c) & PDU_CIS_REQ_RATE_HDT2) == 0U)) ||
+		    (req->pws_mic != 0U)) {
+			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+		}
+
+		return BT_HCI_ERR_SUCCESS;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!phy_valid(pdu->llctrl.cis_req.c_phy) ||
 	    !phy_valid(pdu->llctrl.cis_req.p_phy)) {
 		/* zero, more than one or any rfu bit selected in either phy */
@@ -480,7 +505,14 @@ static void rp_cc_state_wait_rx_cis_ind(struct ll_conn *conn, struct proc_ctx *c
 	switch (evt) {
 	case RP_CC_EVT_CIS_IND:
 		llcp_pdu_decode_cis_ind(ctx, pdu);
-		if (!ull_peripheral_iso_setup(&pdu->llctrl.cis_ind, ctx->data.cis_create.cig_id,
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		const uint8_t pca_h = ctx->data.cis_create.pca_h;
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+		const uint8_t pca_h = 0U;
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+		if (!ull_peripheral_iso_setup(&pdu->llctrl.cis_ind, pca_h,
+					      ctx->data.cis_create.cig_id,
 					      ctx->data.cis_create.cis_handle,
 					      &ctx->data.cis_create.conn_event_count)) {
 

@@ -986,6 +986,19 @@ void ull_conn_hpa_generate(uint8_t *hpa)
 				unique = false;
 			}
 		}
+
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+		for (uint16_t handle = LL_CIS_HANDLE_BASE; unique && (handle <= LL_CIS_HANDLE_LAST);
+		     handle++) {
+			const struct ll_conn_iso_stream *cis = ll_conn_iso_stream_get(handle);
+
+			if ((cis->group != NULL) && (cis->lll.tx.phy == PHY_HDT) &&
+			    (cis->lll.hdt.hpa != hpa) &&
+			    (memcmp(cis->lll.hdt.hpa, hpa, PDU_HPA_SIZE) == 0)) {
+				unique = false;
+			}
+		}
+#endif /* CONFIG_BT_CTLR_CONN_ISO */
 	} while (!unique);
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */

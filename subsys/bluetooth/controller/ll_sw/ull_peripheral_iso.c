@@ -302,7 +302,7 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 	return 0;
 }
 
-uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind,
+uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind, uint8_t pca_h,
 				 uint8_t cig_id, uint16_t cis_handle,
 				 uint16_t *conn_event_count)
 {
@@ -345,6 +345,16 @@ uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind,
 	cis->sync_delay = sys_get_le24(ind->cis_sync_delay);
 	cis->offset = cis_offset;
 	memcpy(cis->lll.access_addr, ind->aa, sizeof(ind->aa));
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* HPA is the Access Address extended by PCA-H from LL_CIS_IND [v2] */
+	memcpy(cis->lll.hdt.hpa, ind->aa, sizeof(ind->aa));
+	cis->lll.hdt.hpa[PDU_HPA_SIZE - 1U] = pca_h;
+	cis->lll.hdt.sn = 0U;
+	cis->lll.hdt.nesn = 0U;
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+	ARG_UNUSED(pca_h);
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 	/* Calculate and set cig->c_latency if not yet set */
 	if (cig->c_latency == 0U && cis->lll.rx.max_pdu != 0U) /* not yet set */ {
