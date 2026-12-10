@@ -1,0 +1,121 @@
+<!--
+SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# HDT implementation context
+
+Reference: `doc/services/connectivity/bluetooth/Core_v7.0.pdf`. Extract with
+`pdftotext -layout Core_v7.0.pdf core.txt`; the line numbers below refer to
+that text.
+
+## Environment used for development
+
+- West workspace: `west init -l zephyr`,
+  `west config manifest.group-filter -- +babblesim`,
+  `west update hal_nordic cmsis_6 mbedtls tf-psa-crypto nrf_hw_models bsim babblesim_base babblesim_ext_2G4_libPhyComv1 babblesim_ext_2G4_phy_v1 babblesim_ext_2G4_channel_NtNcable babblesim_ext_2G4_channel_multiatt babblesim_ext_2G4_modem_magic babblesim_ext_2G4_modem_BLE_simple babblesim_ext_libCryptov1`.
+- BabbleSim: `gcc-multilib` needed, then `make everything -j` in
+  `tools/bsim` with `BSIM_OUT_PATH` and `BSIM_COMPONENTS_PATH` set.
+- Throughput test, baseline 780800 bps, about 20 s wall time:
+  `west build -b nrf52_bsim -d /tmp/b/tp tests/bsim/bluetooth/ll/throughput`,
+  copy `zephyr.exe` to
+  `$BSIM_OUT_PATH/bin/bs_nrf52_bsim_native_tests_bsim_bluetooth_ll_throughput_prj_conf`,
+  run `BOARD_TS=nrf52_bsim_native bash tests_scripts/gatt_write.sh`.
+
+## Spec facts (Core v7.0)
+
+### PHY and HCI values
+- PHY bit-field (LL PDUs, HCI TX_PHYs/RX_PHYs): bit 4 = LE HDT.
+- HCI PHY value in LE PHY Update Complete / LE Read PHY: 0x05 = LE HDT.
+- LE Set PHY PHY_Options is 2 octets: bits 0-1 Coded preference, bits 2-6
+  HDT2/HDT3/HDT4/HDT6/HDT7.5, bit 7 prefer 64-bit MIC, bits 8-9 packet
+  format (0 none, 1 PF0, 2 PF1), bit 10 force key refresh (EKS).
+- `HCI_LE_Set_HDT_Default_Parameters` OCF 0x00BC: Preferred_MIC_Length
+  (1 = 64-bit, 2 = 128-bit, default 2), Preferred_Packet_Format (default 0),
+  Preferred_ACL_Rates (2 octets, default 0x001F).
+- `HCI_LE_Set_HDT_Parameters_Test` OCF 0x00BD.
+
+### LE features (all in the extended feature set)
+76 Encryption Key Schedule, 77 High Data Throughput, 78 Rx HDT6,
+79 Tx HDT6, 80 Rx HDT7.5, 81 Tx HDT7.5, 82 HDT Packet Format 1,
+83 Link Quality Feedback, 84 ISO Broadcaster on HDT, 85 Sync Receiver on
+HDT. HDT requires Encryption with Diversifiers, Data Length Extension,
+Encryption Key Schedule and CSA#2 (4.6.54).
+
+### LL control PDUs
+- 0x40 `LL_ENC_ECDH_REQ`, 0x41 `LL_ENC_ECDH_RSP`, 0x42 `LL_HDT_CONFIG_REQ`,
+  0x43 `LL_HDT_CONFIG_RSP`, 0x44 `LL_HDT_LQF_REPORTING_IND`,
+  0x45 `LL_CIG_CONFIG_REQ`, 0x46 `LL_CIG_CONFIG_RSP`.
+- `LL_PHY_REQ/RSP` [v2]: TX_PHYS, RX_PHYS, then 1 octet: Refresh (bit 0),
+  MIC_Length (bit 1).
+- `LL_PHY_UPDATE_IND` [v2]: PHY_C_TO_P, PHY_P_TO_C, Instant, then Refresh,
+  MIC_Length and Address (5 octets, the HPA used after the instant).
+- `LL_LENGTH_REQ/RSP` [v2]: adds PHY_S (0 GFSK, 1 HDT).
+- `LL_HDT_CONFIG_REQ/RSP`: octet 0 window sizes (ACL Rx, max CIS Tx, max CIS
+  Rx; 2 bits each, value - 1), ACL_RX_Rates (2 octets),
+  Max_ACL_RX_Octets_Per_Packet (2 octets).
+
+### HDT Packet Address (2.7.1.1, line ~139158)
+40-bit random per ACL (Central generates on first switch to HDT, sent in
+`LL_PHY_UPDATE_IND`, kept for the connection lifetime) and per CIS (sent in
+`LL_CIS_IND`). Must not be 0x8E_8942_BED6 or in use. u = HPA[31:0] mod 15 + 1.
+
+### Packet (2.7)
+- Control Header: HPA-A (16 bits, HPA[39:24]), NESN (3), PFI (1), RI (3),
+  RFU (1), PDU Control (9), HEC-C (24). Always 2 Mb/s coding 1/2.
+- RI: 000 short format, 001 HDT2, 010 HDT3, 011 HDT4, 100 HDT6, 101 HDT7.5.
+- PDU Control: short format MD/CIE (1), RFU (3), SNR (5); PF0 9-bit length
+  of PDU Header Zone + Payload Zone excluding CRC; PF1 header zone length
+  (6), PHY INT (2), RFU (1).
+- PDU Header Zone Initial Portion (1 octet, ACL): bit 0 XHP, bit 1 RxPP,
+  bit 2 MD (CIE on CIS), bits 3-5 SN, bits 6-7 LLID (PF0); PF1 bit 6 TxPP,
+  bit 7 RFU.
+- Extended header features for ACL: 1 length (mandatory in PF0 when XH
+  present), 2 Link Quality, 4 Stop, 5 NPI (Null PDU, PF0 only).
+- Short format: no header zone, no payload; acknowledges complete payloads
+  only. Sent when nothing to send.
+- PF0: one PDU, single CRC32 over header zone and payload.
+- CRC32 polynomial x^32+x^26+x^23+x^22+x^16+x^12+x^11+x^10+x^8+x^7+x^5+x^4+
+  x^2+x+1; ACL/CIS init = CRCInit[23:0] | (CRCInit[7:0] ^ 0xFF) << 24.
+- HEC 24-bit polynomial x^24+x^10+x^9+x^6+x^4+x^3+x+1, initialized from HPA.
+
+### Acknowledgment (4.5.9.2)
+- Payload window 1..4 per direction, fixed while on HDT (HDT Config).
+- SN = CurrentPayloadNumber[2:0], NESN = ExpectedPayloadNumber[2:0].
+- PF0 sends only the first payload in the window. With window 1 the scheme
+  is a 3-bit SN/NESN counter: payload acked when the peer's NESN equals
+  SN + 1; a received PF0 payload is new when its SN equals the local NESN.
+- Nothing to send: short format, or PF0 with NPI, or PF1 without Tx Portion.
+
+### Data length (4.5.10)
+Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
+
+## Emulation model
+
+- Radio: nRF 2M mode for `PHY_HDT`; ready/chain delays as 2M.
+- Access address: HPA[31:0].
+- Radio packet: S0 = 0, LENGTH = number of octets that follow, then the
+  Control Header packed LSB first into 8 octets (57 bits, 7 pad bits), then
+  for PF0 the PDU Header Zone, payload and CRC32 (little endian). Short
+  format has only the Control Header. nRF 24-bit CRC stays enabled.
+- FEC, puncturing, symbol mapping, preamble (STS/GI/LTS) and terminating
+  symbols are not emulated. Whitening is the nRF hardware whitening.
+- Max emulated payload = 255 - 8 - 1 - 4 = 242 octets.
+- Scheduling uses the 2M air time of the emulated packet.
+- Only interoperable with the same emulation (nRF boards, nrf52_bsim).
+
+## Code map
+
+- Kconfig: `subsys/bluetooth/controller/Kconfig`, `Kconfig.ll_sw_split`.
+- Features: `subsys/bluetooth/controller/include/ll_feat.h`.
+- HCI: `subsys/bluetooth/controller/hci/hci.c`,
+  `include/zephyr/bluetooth/hci_types.h`.
+- LLCP PHY: `subsys/bluetooth/controller/ll_sw/ull_llcp_phy.c`,
+  `ull_llcp_pdu.c`, `ull_conn.c` (`ll_phy_*`).
+- LLL ACL: `subsys/bluetooth/controller/ll_sw/nordic/lll/lll_conn.c`,
+  `ll_sw/lll_conn.h`, `ll_sw/pdu.h`.
+- Radio HAL: `subsys/bluetooth/controller/ll_sw/nordic/hal/nrf5/radio/`.
+- Host PHY: `subsys/bluetooth/host/conn.c`, `hci_core.c`,
+  `include/zephyr/bluetooth/conn.h`, `include/zephyr/bluetooth/gap.h`.
+- Tests: `tests/bluetooth/controller/ctrl_*`,
+  `tests/bsim/bluetooth/ll/throughput`, `tests/bsim/bluetooth/ll/cis`.

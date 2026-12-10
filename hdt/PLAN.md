@@ -1,0 +1,90 @@
+<!--
+SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Bluetooth Core v7.0 HDT support in the Zephyr Controller (ll_sw)
+
+Working notes for branch `copilot/avoid-packing-1-bit-flags` (fetch locally as
+`github_hdt`). Not intended for upstream; drop `hdt/` and
+`doc/services/connectivity/bluetooth/Core_v7.0.pdf` before upstreaming.
+
+Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
+
+## Goal
+
+1. `tests/bsim/bluetooth/ll/throughput` (central_gatt_write and
+   peripheral_gatt_write samples) runs with the connection on the LE HDT PHY.
+2. CIS on the LE HDT PHY, for LE Audio.
+
+The LE HDT PHY is emulated on air by the nRF 2M radio mode, for every HDT
+rate (no SoC with HDT radio registers yet). Everything above the radio mode
+(HCI, LLCP, packet format, acknowledgment scheme, CRCs) follows Core v7.0.
+
+## Scope decisions
+
+- Encryption is skipped. HDT mandates Encryption Key Schedule (Vol 6 Part B
+  4.6.54); it is not implemented. The Controller refuses to switch an
+  encrypted ACL to HDT and refuses to start encryption on HDT. The HDT
+  throughput test scenario disables SMP.
+- Packet format 0 and the short format first, payload window size 1.
+  Packet format 1, blocks and windows > 1 later.
+- Emulated payload is capped by the 8-bit radio length field (see
+  CONTEXT.md, "Emulation model").
+
+## Milestones
+
+### M0: Plan and context
+- [x] `hdt/PLAN.md` and `hdt/CONTEXT.md`
+
+### M1: Infrastructure (no behavior change when HDT is disabled)
+- [ ] Kconfig: `BT_CTLR_PHY_HDT_SUPPORT`, `BT_CTLR_PHY_HDT` (EXPERIMENTAL)
+- [ ] `hci_types.h`: LE feature bits 76..85, HDT PHY bits/values, HDT HCI
+      opcodes
+- [ ] `ll_feat.h`: HDT feature bits from Kconfig
+- [ ] `pdu.h`: `PHY_HDT`, LL control opcodes 0x40..0x46, HDT CtrData structs
+- [ ] `lll_conn.h`: widen PHY bit-fields for `PHY_HDT` (BIT(4))
+
+### M2: HCI and Host
+- [ ] LE Set PHY / Set Default PHY accept HDT (bit 4), 2-octet PHY_Options
+- [ ] LE Read PHY / LE PHY Update Complete report HDT as 0x05
+- [ ] LE Set HDT Default Parameters (OCF 0x00BC)
+- [ ] Host: `BT_GAP_LE_PHY_HDT`, `bt_conn_le_phy_update()` with HDT, HDT in
+      PHY update callbacks and `bt_conn_info`
+
+### M3: LLCP
+- [ ] PHY update to/from HDT: both directions HDT or both GFSK, HPA in
+      `LL_PHY_UPDATE_IND` [v2] Address field, `LL_PHY_REQ/RSP` [v2]
+- [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`)
+- [ ] Refuse HDT on encrypted links (encryption not implemented)
+- [ ] Unit tests: `ctrl_phy_update`, new HDT config suite
+
+### M4: Radio HAL and LLL data path (PF0 and short format)
+- [ ] HAL: `PHY_HDT` mapped to nRF 2M; access address from HPA
+- [ ] LLL ACL: HDT Control Header with HEC-C, PDU Header Zone Initial
+      Portion, CRC32, 3-bit SN/NESN, short format for ack-only packets
+- [ ] Timing: air time of the emulated packet on 2M
+
+### M5: Throughput test on HDT
+- [ ] `tests/bsim/bluetooth/ll/throughput`: HDT scenario (overlay, script,
+      `tests.yaml`), passes on `nrf52_bsim`
+- [ ] Build-only check for `nrf54l15dk/nrf54l15/cpuapp`
+
+### M6: CIS on HDT (LE Audio)
+- [ ] `LL_CIS_REQ` [v3], `LL_CIS_IND` [v2] (HPA per CIS), CIS payload window
+- [ ] HCI Set CIG Parameters / CIS Established with HDT
+- [ ] LLL central/peripheral ISO HDT framing, CIE in Initial Portion
+- [ ] bsim CIS scenario on HDT
+
+### M7: Later
+- [ ] Packet format 1, blocks, payload window 2..4, Rx/Tx Portions
+- [ ] `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
+- [ ] Link Quality Feedback, HDT6/HDT7.5 rate selection
+- [ ] BIS on HDT, HDT test mode commands
+- [ ] Encryption Key Schedule (prerequisite for compliant HDT)
+
+## Test budget
+
+- Unit tests only for the LLCP suites touched.
+- bsim throughput test at M5, CIS bsim at M6.
+- One build-only nRF54L15 build per milestone when a toolchain is available.
