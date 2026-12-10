@@ -99,7 +99,18 @@ static bt_addr_le_t peer_addr;
 #define NAME_LEN 30
 
 #define BUF_ALLOC_TIMEOUT   (50) /* milliseconds */
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+/* 2 SDUs per ISO interval, transmitted as 2 payloads in a packet format 1
+ * packet, each payload a lot shorter than the Max_PDU.
+ */
+#define SDU_SIZE            60U
+#define HDT_PF1_SDU_INTERVAL_US (ISO_INTERVAL_US / 2U)
+#define HDT_PF1_ISO_INTERVAL (ISO_INTERVAL_US / 1250U)
+#define HDT_PF1_BN          2U
+#define HDT_PF1_MAX_PDU     200U
+#else /* !CONFIG_TEST_USE_HDT_PF1 */
 #define SDU_SIZE            120U
+#endif /* !CONFIG_TEST_USE_HDT_PF1 */
 NET_BUF_POOL_FIXED_DEFINE(tx_pool, CONFIG_BT_ISO_TX_BUF_COUNT, BT_ISO_SDU_BUF_SIZE(SDU_SIZE),
 			  CONFIG_BT_CONN_TX_USER_DATA_SIZE, NULL);
 
@@ -473,6 +484,12 @@ static void test_cis_central(void)
 			iso_qos[i].rx = NULL;
 		}
 
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+		iso_tx[i].max_pdu = HDT_PF1_MAX_PDU;
+		iso_tx[i].burst_number = HDT_PF1_BN;
+		iso_qos[i].num_subevents = HDT_PF1_BN;
+#endif /* CONFIG_TEST_USE_HDT_PF1 */
+
 		iso_chan[i].ops = &iso_ops;
 		iso_chan[i].qos = &iso_qos[i];
 
@@ -495,6 +512,14 @@ static void test_cis_central(void)
 		cig_param.c_to_p_latency = ISO_LATENCY_MS;
 		cig_param.p_to_c_latency = ISO_LATENCY_MS;
 	}
+
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+	cig_param.c_to_p_interval = HDT_PF1_SDU_INTERVAL_US;
+	cig_param.p_to_c_interval = HDT_PF1_SDU_INTERVAL_US;
+	cig_param.c_to_p_ft = 1U;
+	cig_param.p_to_c_ft = 1U;
+	cig_param.iso_interval = HDT_PF1_ISO_INTERVAL;
+#endif /* CONFIG_TEST_USE_HDT_PF1 */
 
 	printk("Create CIG...");
 	err = bt_iso_cig_create(&cig_param, &cig);

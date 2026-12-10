@@ -75,6 +75,13 @@ config TEST_USE_PHY_HDT
 	  Use the LE HDT PHY in both directions of the CISes instead of the
 	  LE 2M PHY.
 
+config TEST_USE_HDT_PF1
+	bool "Use packet format 1 on the LE HDT PHY CISes"
+	depends on TEST_USE_PHY_HDT && BT_ISO_TEST_PARAMS
+	help
+	  Use a burst number of 2 and SDUs shorter than half the Max_PDU so
+	  that the Central transmits 2 payloads in a packet format 1 packet.
+
 config BT_CTLR_SCAN_UNRESERVED
 	default y if TEST_CONNECT_ACL_FIRST
 	help
