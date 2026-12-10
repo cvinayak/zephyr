@@ -126,6 +126,31 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   slower PHY is involved; `ull_conn_lll_max_tx_octets_get` deducts
   `PDU_HDT_OVERHEAD_SIZE`.
 
+- LLL (`lll_conn.c`): `hdt_tx_pkt_build()` / `hdt_rx_pkt_parse()` convert
+  between `struct pdu_data` and static radio buffers `hdt_tx_pkt` /
+  `hdt_rx_pkt`. HEC-C is a bitwise 24-bit LFSR preset with bit-reversed
+  HPA[23:0] over the first 33 Control Header bits. CRC32 uses
+  `crc32_ieee_update()` with preset bitrev32(CRCInit | (CRCInit[7:0] ^ 0xFF)
+  << 24).
+- Ack: `isr_rx_pdu()` uses `lll->hdt.sn/nesn` (3-bit) on HDT: acked when
+  NESN == SN + 1, new when SN == NESN and not short format. A transmitted
+  short format is never acked, `lll->empty` is cleared on the next rx.
+  `lll->sn/nesn` are incremented together so GFSK continues after HDT.
+- AA: `radio_aa_set(lll->hdt.hpa)` in `lll_central.c`/`lll_peripheral.c`
+  prepare when `phy_rx == PHY_HDT`; nRF CRC24 with CRCInit is kept.
+- `RADIO_PKT_CONF_FLAGS` PHY field is 3 bits: always pass `PHY_GFSK(phy)`.
+- Max tx octets capped at 242 in `ull_conn_lll_max_tx_octets_get()`.
+- Payload length is checked against `max_rx_octets_get()` before copying.
+
+## Risks
+
+- CPU time in `lll_conn_isr_rx` within tIFS (150 us): RX CRC32 plus TX
+  build with CRC32 over up to 243 octets. Software nibble-table CRC32 is
+  roughly 14 cycles/octet: ~55 us each at 64 MHz, ~27 us at 128 MHz.
+  bsim models no CPU time; measure on hardware with debug pins. Mitigation:
+  build the TX packet earlier (deferred), or use a hardware CRC.
+- Emulated packets only interoperate with the same emulation.
+
 ## Code map
 
 - Kconfig: `subsys/bluetooth/controller/Kconfig`, `Kconfig.ll_sw_split`.
