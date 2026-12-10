@@ -84,12 +84,18 @@ uint8_t ull_cp_version_exchange(struct ll_conn *conn);
  */
 uint8_t ull_cp_feature_exchange(struct ll_conn *conn, uint8_t host_initiated);
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 /**
  * @brief Initiate a Feature Page Exchange Procedure.
  */
 uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page);
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
+/**
+ * @brief Initiate Feature Exchange, if needed, and Feature Page Exchange for
+ *        HCI LE Read All Remote Features.
+ */
+uint8_t ull_cp_feature_all_exchange(struct ll_conn *conn);
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 /**

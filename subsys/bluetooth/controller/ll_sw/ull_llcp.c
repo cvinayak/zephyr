@@ -489,10 +489,10 @@ void ull_llcp_init(struct ll_conn *conn)
 	memset(&conn->llcp.fex, 0, sizeof(conn->llcp.fex));
 	conn->llcp.fex.features_used = ll_feat_get();
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	/* Reset the cached peer feature page 1 (PROC_FEATURE_PAGE_EXCHANGE) */
 	memset(&conn->llcp.fpe, 0, sizeof(conn->llcp.fpe));
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* Reset the peer HDT configuration (PROC_HDT_CONFIG) */
@@ -712,7 +712,7 @@ uint8_t ull_cp_feature_exchange(struct ll_conn *conn, uint8_t host_initiated)
 }
 #endif /* CONFIG_BT_CENTRAL || CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page)
 {
 	struct proc_ctx *ctx;
@@ -723,12 +723,45 @@ uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page)
 	}
 
 	ctx->data.fpe.page = page;
+	ctx->data.fpe.host_initiated = 0U;
 
 	llcp_lr_enqueue(conn, ctx);
 
 	return BT_HCI_ERR_SUCCESS;
 }
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
+uint8_t ull_cp_feature_all_exchange(struct ll_conn *conn)
+{
+	struct proc_ctx *ctx;
+	uint8_t err;
+
+	if (conn->llcp.fpe.host_pending != 0U) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	/* Feature page 0, unless already known */
+	if (conn->llcp.fex.valid == 0U) {
+		err = ull_cp_feature_exchange(conn, 0U);
+		if (err != BT_HCI_ERR_SUCCESS) {
+			return err;
+		}
+	}
+
+	/* Feature page 1, completes with the cached copy when already known */
+	ctx = llcp_create_local_procedure(PROC_FEATURE_PAGE_EXCHANGE);
+	if (!ctx) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	ctx->data.fpe.page = 1U;
+	ctx->data.fpe.host_initiated = 1U;
+	conn->llcp.fpe.host_pending = 1U;
+
+	llcp_lr_enqueue(conn, ctx);
+
+	return BT_HCI_ERR_SUCCESS;
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 uint8_t ull_cp_hdt_config(struct ll_conn *conn)
@@ -2161,7 +2194,7 @@ static bool pdu_validate_clock_accuracy_rsp(struct pdu_data *pdu)
 	return VALIDATE_PDU_LEN(pdu, clock_accuracy_rsp);
 }
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 static bool pdu_validate_feature_ext_req(struct pdu_data *pdu)
 {
 	return VALIDATE_PDU_LEN(pdu, feature_ext_req);
@@ -2171,7 +2204,7 @@ static bool pdu_validate_feature_ext_rsp(struct pdu_data *pdu)
 {
 	return VALIDATE_PDU_LEN(pdu, feature_ext_rsp);
 }
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 static bool pdu_validate_hdt_config_req(struct pdu_data *pdu)
@@ -2303,10 +2336,10 @@ static const struct pdu_validate pdu_validate[] = {
 	[PDU_DATA_LLCTRL_TYPE_CONN_RATE_REQ] = { pdu_validate_conn_rate_req },
 	[PDU_DATA_LLCTRL_TYPE_CONN_RATE_IND] = { pdu_validate_conn_rate_ind },
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ] = { pdu_validate_feature_ext_req },
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP] = { pdu_validate_feature_ext_rsp },
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ] = { pdu_validate_hdt_config_req },
 	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP] = { pdu_validate_hdt_config_rsp },

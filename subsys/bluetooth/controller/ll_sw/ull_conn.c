@@ -656,6 +656,30 @@ uint8_t ll_feature_req_send(uint16_t handle)
 }
 #endif /* CONFIG_BT_CENTRAL || CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
 
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+uint8_t ll_feature_all_req_send(uint16_t handle)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	err = ull_cp_feature_all_exchange(conn);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && conn->lll.role) {
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
 uint8_t ll_version_ind_send(uint16_t handle)
 {
 	struct ll_conn *conn;

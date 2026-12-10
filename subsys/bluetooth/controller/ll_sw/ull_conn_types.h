@@ -118,17 +118,19 @@ struct llcp_struct {
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 	} fex;
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	/* Feature Page Exchange, feature page 1 of the peer */
 	struct {
 		/* Peer feature page 1 bits 64 to 127, bits 128 to 255 are not used */
 		uint64_t features_peer;
 		/* Peer feature page 1 is known */
-		uint8_t valid;
+		uint8_t valid:1;
+		/* HCI LE Read All Remote Features is pending */
+		uint8_t host_pending:1;
 		/* Highest feature page of the peer with at least one bit set */
 		uint8_t max_page;
 	} fpe;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* HDT Configuration Exchange, receive capabilities of the peer */
@@ -387,6 +389,15 @@ struct node_rx_pu {
 struct node_rx_sca {
 	uint8_t status;
 	uint8_t sca;
+};
+
+struct node_rx_feat_all {
+	uint8_t status;
+	uint8_t max_page;
+	/* Peer feature page 0, features used on the connection */
+	uint8_t features_page0[8];
+	/* Peer feature page 1, bits 64 to 127 */
+	uint8_t features_page1[8];
 };
 
 struct node_rx_path_loss {

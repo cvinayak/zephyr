@@ -1205,7 +1205,7 @@ void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *p
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 /*
  * Feature Page Exchange Procedure Helpers
  */
@@ -1277,7 +1277,7 @@ void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
 		feature_ext_decode(conn, p->max_page, p->page, p->features);
 	}
 }
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 /*

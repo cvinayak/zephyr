@@ -1044,6 +1044,10 @@ static void read_supported_commands(struct net_buf *buf, struct net_buf **evt)
 	 */
 	rp->commands[48] |= BIT(5) | BIT(6) | BIT(7);
 #endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	/* LE Read All Remote Features */
+	rp->commands[47] |= BIT(3);
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #endif /* CONFIG_BT_CONN */
 
 #if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
@@ -1517,7 +1521,7 @@ static void le_read_all_local_supported_features(struct net_buf *buf, struct net
 	sys_put_le64(ll_feat_get(), &rp->features[0]);
 
 	/* Page 1, feature bits 64 to 255, of which this Controller supports bits 64 to 127 */
-	feat_ext = ll_feat_ext_get();
+	feat_ext = ll_feat_ext_get() | LL_FEAT_PAGE1;
 	sys_put_le64(feat_ext, &rp->features[sizeof(uint64_t)]);
 
 	rp->max_page = (feat_ext != 0U) ? 1U : 0U;
@@ -2643,6 +2647,26 @@ static void le_read_remote_features(struct net_buf *buf, struct net_buf **evt)
 	*evt = cmd_status(status);
 }
 #endif /* CONFIG_BT_CENTRAL || CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+static void le_read_all_remote_features(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_read_all_remote_features *cmd = (void *)buf->data;
+	uint16_t handle;
+	uint8_t status;
+
+	if (cmd->pages_requested > BT_HCI_LE_FEATURE_PAGE_MAX) {
+		*evt = cmd_status(BT_HCI_ERR_INVALID_PARAM);
+
+		return;
+	}
+
+	handle = sys_le16_to_cpu(cmd->handle);
+	status = ll_feature_all_req_send(handle);
+
+	*evt = cmd_status(status);
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 static void le_read_chan_map(struct net_buf *buf, struct net_buf **evt)
 {
@@ -4914,6 +4938,10 @@ static int controller_cmd_handle(uint16_t  ocf, struct net_buf *cmd,
 #if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case BT_OCF(BT_HCI_OP_LE_READ_ALL_LOCAL_SUPPORTED_FEATURES):
 		le_read_all_local_supported_features(cmd, evt);
+		break;
+
+	case BT_OCF(BT_HCI_OP_LE_READ_ALL_REMOTE_FEATURES):
+		le_read_all_remote_features(cmd, evt);
 		break;
 #endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
@@ -9251,6 +9279,45 @@ static void le_req_peer_sca_complete(struct pdu_data *pdu, uint16_t handle,
 	sep->sca = scau->sca;
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+static void le_read_all_remote_feat_complete(struct pdu_data *pdu, uint16_t handle,
+					     struct net_buf *buf)
+{
+	struct bt_hci_evt_le_read_all_remote_feat_complete *sep;
+	struct node_rx_feat_all *feat_all;
+
+	if (!(event_mask & BT_EVT_MASK_LE_META_EVENT) ||
+	    !(le_event_mask & BT_EVT_MASK_LE_READ_ALL_REMOTE_FEAT_COMPLETE)) {
+		return;
+	}
+
+	feat_all = (void *)pdu;
+
+	sep = meta_evt(buf, BT_HCI_EVT_LE_READ_ALL_REMOTE_FEAT_COMPLETE, sizeof(*sep));
+
+	sep->status = feat_all->status;
+	sep->handle = sys_cpu_to_le16(handle);
+	(void)memset(sep->features, 0x00, sizeof(sep->features));
+
+	if (feat_all->status != BT_HCI_ERR_SUCCESS) {
+		sep->max_remote_page = 0U;
+		sep->max_valid_page = 0U;
+
+		return;
+	}
+
+	/* Feature page 1 is the highest page obtained from the peer */
+	sep->max_remote_page = feat_all->max_page;
+	sep->max_valid_page = MIN(feat_all->max_page, 1U);
+
+	(void)memcpy(&sep->features[0], feat_all->features_page0,
+		     sizeof(feat_all->features_page0));
+	(void)memcpy(&sep->features[BT_HCI_LE_BYTES_PAGE_0_FEATURE_PAGE],
+		     feat_all->features_page1, sizeof(feat_all->features_page1));
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
 #if defined(CONFIG_BT_CTLR_LE_PATH_LOSS_MONITORING)
 static void le_path_loss_threshold(struct pdu_data *pdu,
 				   uint16_t handle,
@@ -9483,6 +9550,12 @@ static void encode_control(struct node_rx_pdu *node_rx,
 		le_req_peer_sca_complete(pdu_data, handle, buf);
 		return;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case NODE_RX_TYPE_READ_ALL_REMOTE_FEAT_COMPLETE:
+		le_read_all_remote_feat_complete(pdu_data, handle, buf);
+		return;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 	case NODE_RX_TYPE_CONN_IQ_SAMPLE_REPORT:
@@ -10037,6 +10110,10 @@ uint8_t hci_get_class(struct node_rx_pdu *node_rx)
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 		case NODE_RX_TYPE_REQ_PEER_SCA_COMPLETE:
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+		case NODE_RX_TYPE_READ_ALL_REMOTE_FEAT_COMPLETE:
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_CONN_ISO)
 		case NODE_RX_TYPE_CIS_ESTABLISHED:

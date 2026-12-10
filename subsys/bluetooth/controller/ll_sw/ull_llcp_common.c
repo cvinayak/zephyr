@@ -273,12 +273,12 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_CLOCK_ACCURACY_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		llcp_pdu_encode_feature_ext_req(conn, ctx, pdu);
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		hdt_cfg_local_get(conn, ctx);
@@ -497,6 +497,24 @@ static void lp_comm_ntf_sca(struct node_rx_pdu *ntf, struct proc_ctx *ctx, struc
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
 
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+static void lp_comm_ntf_feature_all(struct ll_conn *conn, struct node_rx_pdu *ntf,
+				    struct pdu_data *pdu)
+{
+	struct node_rx_feat_all *feat_all = (struct node_rx_feat_all *)pdu;
+
+	ntf->hdr.type = NODE_RX_TYPE_READ_ALL_REMOTE_FEAT_COMPLETE;
+	if (conn->llcp.fex.valid != 0U) {
+		feat_all->status = BT_HCI_ERR_SUCCESS;
+	} else {
+		feat_all->status = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+	feat_all->max_page = conn->llcp.fpe.max_page;
+	sys_put_le64(conn->llcp.fex.features_peer, feat_all->features_page0);
+	sys_put_le64(conn->llcp.fpe.features_peer, feat_all->features_page1);
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
 static void lp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 {
 	uint8_t piggy_back = 1U;
@@ -543,6 +561,11 @@ static void lp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 		lp_comm_ntf_sca(ntf, ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		lp_comm_ntf_feature_all(conn, ntf, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 	default:
 		LL_ASSERT_DBG(0);
 		break;
@@ -578,14 +601,14 @@ static void lp_comm_hdt_cfg_default(struct ll_conn *conn)
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 static void lp_comm_fpe_none(struct ll_conn *conn)
 {
 	conn->llcp.fpe.features_peer = 0U;
 	conn->llcp.fpe.max_page = 0U;
 	conn->llcp.fpe.valid = 1U;
 }
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t evt, void *param)
 {
@@ -791,7 +814,7 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		switch (ctx->response_opcode) {
 		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
@@ -801,15 +824,27 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 			__fallthrough;
 		case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
 		case PDU_DATA_LLCTRL_TYPE_UNUSED:
-			llcp_lr_complete(conn);
-			ctx->state = LP_COMMON_STATE_IDLE;
+			if (ctx->data.fpe.host_initiated == 0U) {
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			} else if (ctx->node_ref.rx || llcp_ntf_alloc_is_available()) {
+				/* Either this is a piggy-back or there is a NTF node avail */
+				conn->llcp.fpe.host_pending = 0U;
+				lp_comm_ntf(conn, ctx);
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			} else {
+				/* Wait for a NTF node, procedure TO as for VERSION_IND */
+				llcp_lr_prt_restart(conn);
+				ctx->state = LP_COMMON_STATE_WAIT_NTF_AVAIL;
+			}
 			break;
 		default:
 			/* Illegal response opcode */
 			lp_comm_terminate_invalid_pdu(conn, ctx);
 		}
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		switch (ctx->response_opcode) {
@@ -968,7 +1003,7 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		lp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		if (conn->llcp.fpe.valid ||
 		    (conn->llcp.fex.valid &&
@@ -985,7 +1020,7 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 			lp_comm_tx_proxy(conn, ctx, false);
 		}
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		if ((conn->llcp.hdt_cfg.valid != 0U) || !feature_peer_hdt(conn)) {
@@ -1126,11 +1161,11 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_rsp(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
 		llcp_pdu_decode_feature_ext_rsp(conn, ctx, pdu);
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP:
 		llcp_pdu_decode_hdt_config(conn, pdu);
@@ -1184,6 +1219,16 @@ static void lp_comm_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *ctx
 				ctx->state = LP_COMMON_STATE_IDLE;
 			}
 			break;
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+		case PROC_FEATURE_PAGE_EXCHANGE:
+			if (llcp_ntf_alloc_is_available()) {
+				conn->llcp.fpe.host_pending = 0U;
+				lp_comm_ntf(conn, ctx);
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			}
+			break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 		default:
 			/* If we get here it is not good since only VERSION EXCHANGE procedure
 			 * out of the ones handled in ull_llcp_common should end up waiting for
@@ -1360,11 +1405,11 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_req(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ:
 		llcp_pdu_decode_feature_ext_req(conn, ctx, pdu);
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ:
 		llcp_pdu_decode_hdt_config(conn, pdu);
@@ -1463,12 +1508,12 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		llcp_pdu_encode_feature_ext_rsp(conn, ctx, pdu);
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		hdt_cfg_local_get(conn, ctx);
@@ -1672,12 +1717,12 @@ static void rp_comm_send_rsp(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		rp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		/* Always respond on remote feature page exchange */
 		rp_comm_tx_proxy(conn, ctx, true);
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		/* Always respond on remote HDT configuration exchange */

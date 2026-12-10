@@ -322,11 +322,11 @@ void llcp_rr_rx(struct ll_conn *conn, struct proc_ctx *ctx, memq_link_t *link,
 		llcp_rp_comm_rx(conn, ctx, rx);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		llcp_rp_comm_rx(conn, ctx, rx);
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		llcp_rp_comm_rx(conn, ctx, rx);
@@ -502,11 +502,11 @@ static void rr_act_run(struct ll_conn *conn)
 		llcp_rp_comm_run(conn, ctx, NULL);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	case PROC_FEATURE_PAGE_EXCHANGE:
 		llcp_rp_comm_run(conn, ctx, NULL);
 		break;
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	case PROC_HDT_CONFIG:
 		llcp_rp_comm_run(conn, ctx, NULL);
@@ -981,9 +981,9 @@ static const struct proc_role new_proc_lut[] = {
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 	[PDU_DATA_LLCTRL_TYPE_CLOCK_ACCURACY_REQ] = { PROC_SCA_UPDATE, ACCEPT_ROLE_BOTH },
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
-#if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ] = { PROC_FEATURE_PAGE_EXCHANGE, ACCEPT_ROLE_BOTH },
-#endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ] = { PROC_HDT_CONFIG, ACCEPT_ROLE_BOTH },
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
