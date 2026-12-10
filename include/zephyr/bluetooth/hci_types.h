@@ -1835,6 +1835,27 @@ struct bt_hci_cp_le_set_phy {
 	uint16_t  phy_opts;
 } __packed;
 
+#define BT_HCI_LE_HDT_MIC_LEN_64                0x01
+#define BT_HCI_LE_HDT_MIC_LEN_128               0x02
+
+#define BT_HCI_LE_HDT_PF_ANY                    0x00
+#define BT_HCI_LE_HDT_PF0                       0x01
+#define BT_HCI_LE_HDT_PF1                       0x02
+
+#define BT_HCI_LE_HDT_RATE_HDT2                 BIT(0)
+#define BT_HCI_LE_HDT_RATE_HDT3                 BIT(1)
+#define BT_HCI_LE_HDT_RATE_HDT4                 BIT(2)
+#define BT_HCI_LE_HDT_RATE_HDT6                 BIT(3)
+#define BT_HCI_LE_HDT_RATE_HDT7_5               BIT(4)
+#define BT_HCI_LE_HDT_RATE_ALL                  0x001F
+
+#define BT_HCI_OP_LE_SET_HDT_DEFAULT_PARAMS     BT_OP(BT_OGF_LE, 0x00BC) /* 0x20BC */
+struct bt_hci_cp_le_set_hdt_default_params {
+	uint8_t  mic_len;
+	uint8_t  pkt_fmt;
+	uint16_t acl_rates;
+} __packed;
+
 #define BT_HCI_LE_MOD_INDEX_STANDARD            0x00
 #define BT_HCI_LE_MOD_INDEX_STABLE              0x01
 

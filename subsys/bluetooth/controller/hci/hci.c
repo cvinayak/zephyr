@@ -1022,6 +1022,10 @@ static void read_supported_commands(struct net_buf *buf, struct net_buf **evt)
 	/* LE Set PHY Command. */
 	rp->commands[35] |= BIT(6);
 #endif /* CONFIG_BT_CTLR_PHY */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE Set HDT Default Parameters */
+	rp->commands[52] |= BIT(1);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 	/* LE Request Peer SCA */
 	rp->commands[43] |= BIT(2);
@@ -3003,10 +3007,18 @@ static void le_set_phy(struct net_buf *buf, struct net_buf **evt)
 		return;
 	}
 
-	/* Only the LE Coded PHY coding preference is used, the LE HDT PHY
-	 * rate, MIC length and packet format preferences are ignored as the
-	 * Controller may override them.
-	 */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE HDT PHY rate, MIC length and packet format preferences */
+	if (((cmd->tx_phys | cmd->rx_phys) & BT_HCI_LE_PHY_PREFER_HDT) != 0U) {
+		status = ll_phy_hdt_opts_set(handle, phy_opts);
+		if (status != BT_HCI_ERR_SUCCESS) {
+			*evt = cmd_status(status);
+
+			return;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	phy_opts &= BT_HCI_LE_PHY_CODED_MASK;
 	if (phy_opts & 0x03) {
 		phy_opts -= 1U;
@@ -3020,6 +3032,19 @@ static void le_set_phy(struct net_buf *buf, struct net_buf **evt)
 
 	*evt = cmd_status(status);
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void le_set_hdt_default_params(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_set_hdt_default_params *cmd = (void *)buf->data;
+	uint8_t status;
+
+	status = ll_hdt_default_params_set(cmd->mic_len, cmd->pkt_fmt,
+					   sys_le16_to_cpu(cmd->acl_rates));
+
+	*evt = cmd_complete_status(status);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_PHY */
 
 
@@ -5084,6 +5109,12 @@ static int controller_cmd_handle(uint16_t  ocf, struct net_buf *cmd,
 	case BT_OCF(BT_HCI_OP_LE_SET_PHY):
 		le_set_phy(cmd, evt);
 		break;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case BT_OCF(BT_HCI_OP_LE_SET_HDT_DEFAULT_PARAMS):
+		le_set_hdt_default_params(cmd, evt);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_LE_PATH_LOSS_MONITORING)

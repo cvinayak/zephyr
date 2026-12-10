@@ -494,6 +494,11 @@ void ull_llcp_init(struct ll_conn *conn)
 	memset(&conn->llcp.fpe, 0, sizeof(conn->llcp.fpe));
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Reset the peer HDT configuration (PROC_HDT_CONFIG) */
+	memset(&conn->llcp.hdt_cfg, 0, sizeof(conn->llcp.hdt_cfg));
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	/* Reset encryption related state */
 	conn->lll.enc_tx = 0U;
@@ -726,21 +731,42 @@ uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page)
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-/* Learn the peer feature page 1 before a procedure that uses the LE HDT PHY.
- * Local procedures run in order, hence the queued exchanges complete first.
- */
-static uint8_t hdt_feature_page_exchange(struct ll_conn *conn)
+uint8_t ull_cp_hdt_config(struct ll_conn *conn)
 {
-	if (conn->llcp.fpe.valid != 0U) {
-		return BT_HCI_ERR_SUCCESS;
+	struct proc_ctx *ctx;
+
+	ctx = llcp_create_local_procedure(PROC_HDT_CONFIG);
+	if (!ctx) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
 
+	llcp_lr_enqueue(conn, ctx);
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+/* Learn the peer feature page 1 and exchange the HDT configuration before a
+ * procedure that uses the LE HDT PHY. Local procedures run in order, hence the
+ * queued exchanges complete first.
+ */
+static uint8_t hdt_prerequisites(struct ll_conn *conn)
+{
 	if ((conn->llcp.fex.valid == 0U) &&
 	    (ull_cp_feature_exchange(conn, 0U) != BT_HCI_ERR_SUCCESS)) {
 		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
 
-	return ull_cp_feature_page_exchange(conn, 1U);
+	if ((conn->llcp.fpe.valid == 0U) &&
+	    (ull_cp_feature_page_exchange(conn, 1U) != BT_HCI_ERR_SUCCESS)) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	if ((conn->llcp.hdt_cfg.valid == 0U) &&
+	    (ull_cp_hdt_config(conn) != BT_HCI_ERR_SUCCESS)) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	return BT_HCI_ERR_SUCCESS;
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -839,7 +865,7 @@ uint8_t ull_cp_phy_update(struct ll_conn *conn, uint8_t tx, uint8_t flags, uint8
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if ((((tx | rx) & PHY_HDT) != 0U) &&
-	    (hdt_feature_page_exchange(conn) != BT_HCI_ERR_SUCCESS)) {
+	    (hdt_prerequisites(conn) != BT_HCI_ERR_SUCCESS)) {
 		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -919,7 +945,7 @@ uint8_t ull_cp_cis_create(struct ll_conn *conn, struct ll_conn_iso_stream *cis)
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if (((cis->lll.tx.phy == PHY_HDT) || (cis->lll.rx.phy == PHY_HDT)) &&
-	    (hdt_feature_page_exchange(conn) != BT_HCI_ERR_SUCCESS)) {
+	    (hdt_prerequisites(conn) != BT_HCI_ERR_SUCCESS)) {
 		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -2108,6 +2134,18 @@ static bool pdu_validate_feature_ext_rsp(struct pdu_data *pdu)
 }
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static bool pdu_validate_hdt_config_req(struct pdu_data *pdu)
+{
+	return VALIDATE_PDU_LEN(pdu, hdt_config_req);
+}
+
+static bool pdu_validate_hdt_config_rsp(struct pdu_data *pdu)
+{
+	return VALIDATE_PDU_LEN(pdu, hdt_config_rsp);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 static bool pdu_validate_periodic_sync_ind(struct pdu_data *pdu)
 {
@@ -2230,6 +2268,10 @@ static const struct pdu_validate pdu_validate[] = {
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ] = { pdu_validate_feature_ext_req },
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP] = { pdu_validate_feature_ext_rsp },
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ] = { pdu_validate_hdt_config_req },
+	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP] = { pdu_validate_hdt_config_rsp },
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 };
 
 static bool pdu_is_valid(struct pdu_data *pdu)

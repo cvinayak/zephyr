@@ -34,6 +34,7 @@ enum llcp_proc {
 	PROC_SUBRATE_UPDATE,
 	PROC_CONN_RATE,
 	PROC_FEATURE_PAGE_EXCHANGE,
+	PROC_HDT_CONFIG,
 	/* A helper enum entry, to use in pause procedure context */
 	PROC_NONE = 0x0,
 };
@@ -351,6 +352,15 @@ struct proc_ctx {
 			uint8_t page;
 		} fpe;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* HDT Configuration Exchange, local receive capabilities */
+		struct {
+			uint16_t acl_rx_rates;
+			uint16_t max_acl_rx_octets;
+			uint8_t window_sizes;
+		} hdt_cfg;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER) || defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 		struct {
@@ -907,6 +917,15 @@ void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
 void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
 				     struct pdu_data *pdu);
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * HDT Configuration Exchange Procedure Helper
+ */
+void llcp_pdu_encode_hdt_config_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_encode_hdt_config_rsp(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_hdt_config(struct ll_conn *conn, struct pdu_data *pdu);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 /*

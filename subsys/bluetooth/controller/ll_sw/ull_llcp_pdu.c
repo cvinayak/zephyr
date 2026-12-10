@@ -1209,6 +1209,46 @@ void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
 }
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * HDT Configuration Exchange Procedure Helper
+ */
+void llcp_pdu_encode_hdt_config_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_req *p = &pdu->llctrl.hdt_config_req;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(hdt_config_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ;
+	p->window_sizes = ctx->data.hdt_cfg.window_sizes;
+	p->acl_rx_rates = sys_cpu_to_le16(ctx->data.hdt_cfg.acl_rx_rates);
+	p->max_acl_rx_octets = sys_cpu_to_le16(ctx->data.hdt_cfg.max_acl_rx_octets);
+}
+
+void llcp_pdu_encode_hdt_config_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_rsp *p = &pdu->llctrl.hdt_config_rsp;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(hdt_config_rsp);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP;
+	p->window_sizes = ctx->data.hdt_cfg.window_sizes;
+	p->acl_rx_rates = sys_cpu_to_le16(ctx->data.hdt_cfg.acl_rx_rates);
+	p->max_acl_rx_octets = sys_cpu_to_le16(ctx->data.hdt_cfg.max_acl_rx_octets);
+}
+
+/* LL_HDT_CONFIG_REQ and LL_HDT_CONFIG_RSP have the same fields */
+void llcp_pdu_decode_hdt_config(struct ll_conn *conn, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_req *p = &pdu->llctrl.hdt_config_req;
+
+	conn->llcp.hdt_cfg.window_sizes = p->window_sizes;
+	conn->llcp.hdt_cfg.acl_rx_rates = sys_le16_to_cpu(p->acl_rx_rates);
+	conn->llcp.hdt_cfg.max_acl_rx_octets = sys_le16_to_cpu(p->max_acl_rx_octets);
+	conn->llcp.hdt_cfg.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 /*
  * Periodic Adv Sync Transfer Procedure Helpers
  */

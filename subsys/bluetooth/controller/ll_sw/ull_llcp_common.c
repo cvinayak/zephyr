@@ -184,6 +184,24 @@ static void lp_comm_fsu_rx_window_open(struct ll_conn *conn, const struct proc_c
 }
 #endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Local receive capabilities sent in LL_HDT_CONFIG_REQ and LL_HDT_CONFIG_RSP */
+static void hdt_cfg_local_get(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	uint16_t max_rx_octets;
+	uint8_t acl_rx_win;
+
+	/* One payload per HDT packet */
+	acl_rx_win = 1U;
+	ctx->data.hdt_cfg.window_sizes = PDU_HDT_CFG_WIN_SIZES(acl_rx_win, 1U, 1U);
+	ctx->data.hdt_cfg.acl_rx_rates = ull_conn_hdt_rates_get(conn);
+
+	max_rx_octets = MIN(conn->lll.dle.local.max_rx_octets, PDU_HDT_EMU_PAYLOAD_SIZE_MAX);
+	ctx->data.hdt_cfg.max_acl_rx_octets = MIN(max_rx_octets * acl_rx_win,
+						  PDU_HDT_CFG_MAX_ACL_RX_OCTETS_MAX);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 {
 	struct node_tx *tx;
@@ -261,6 +279,13 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		hdt_cfg_local_get(conn, ctx);
+		llcp_pdu_encode_hdt_config_req(ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -518,6 +543,17 @@ static void lp_comm_terminate_invalid_pdu(struct ll_conn *conn, struct proc_ctx 
 	ctx->state = LP_COMMON_STATE_IDLE;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void lp_comm_hdt_cfg_default(struct ll_conn *conn)
+{
+	/* Default values, all mandatory rates and window size of 1 */
+	conn->llcp.hdt_cfg.window_sizes = 0U;
+	conn->llcp.hdt_cfg.acl_rx_rates = 0U;
+	conn->llcp.hdt_cfg.max_acl_rx_octets = 0U;
+	conn->llcp.hdt_cfg.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
 static void lp_comm_fpe_none(struct ll_conn *conn)
 {
@@ -739,6 +775,24 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		switch (ctx->response_opcode) {
+		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+			/* Peer does not support HDT, use the default values */
+			lp_comm_hdt_cfg_default(conn);
+			__fallthrough;
+		case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP:
+		case PDU_DATA_LLCTRL_TYPE_UNUSED:
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		default:
+			/* Illegal response opcode */
+			lp_comm_terminate_invalid_pdu(conn, ctx);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -896,6 +950,19 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		if ((conn->llcp.hdt_cfg.valid != 0U) || !feature_peer_hdt(conn)) {
+			/* Already exchanged, e.g. initiated by the peer, or the peer does
+			 * not support HDT, complete without sending a request.
+			 */
+			ctx->response_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+			lp_comm_complete(conn, ctx, evt, param);
+		} else {
+			lp_comm_tx_proxy(conn, ctx, false);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -1028,6 +1095,11 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_feature_ext_rsp(conn, ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP:
+		llcp_pdu_decode_hdt_config(conn, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
 		llcp_pdu_decode_reject_ext_ind(ctx, pdu);
 		break;
@@ -1257,6 +1329,11 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_feature_ext_req(conn, ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ:
+		llcp_pdu_decode_hdt_config(conn, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown opcode */
 		LL_ASSERT_DBG(0);
@@ -1356,6 +1433,13 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		hdt_cfg_local_get(conn, ctx);
+		llcp_pdu_encode_hdt_config_rsp(ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -1558,6 +1642,12 @@ static void rp_comm_send_rsp(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		rp_comm_tx_proxy(conn, ctx, true);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		/* Always respond on remote HDT configuration exchange */
+		rp_comm_tx_proxy(conn, ctx, true);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);

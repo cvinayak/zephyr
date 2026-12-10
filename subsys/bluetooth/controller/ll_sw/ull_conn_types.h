@@ -130,6 +130,17 @@ struct llcp_struct {
 	} fpe;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* HDT Configuration Exchange, receive capabilities of the peer */
+	struct {
+		uint16_t acl_rx_rates;
+		uint16_t max_acl_rx_octets;
+		uint8_t window_sizes;
+		/* HDT Configuration Exchange is complete */
+		uint8_t valid;
+	} hdt_cfg;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* Minimum used channels procedure state */
 	struct {
 		uint8_t phys;
@@ -281,6 +292,15 @@ struct ll_conn {
 	uint8_t phy_pref_tx:5;
 	uint8_t phy_pref_rx:5;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE HDT PHY preferences of the Host (PHY_Options bits 2 to 9) */
+	struct {
+		uint8_t rates:5;
+		uint8_t mic_64:1;
+		uint8_t pkt_fmt:2;
+	} hdt_pref;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	uint16_t default_tx_octets;

@@ -866,6 +866,23 @@ struct pdu_data_llctrl_feature_ext_rsp {
 	uint8_t features[PDU_FEATURE_PAGE_SIZE];
 } __packed;
 
+/* LE HDT PHY rates (Table 2.27), used in ACL_RX_Rates and the CIS Rates fields */
+#define PDU_HDT_RATE_HDT2       BIT(0)
+#define PDU_HDT_RATE_HDT3       BIT(1)
+#define PDU_HDT_RATE_HDT4       BIT(2)
+#define PDU_HDT_RATE_HDT6       BIT(3)
+#define PDU_HDT_RATE_HDT7_5     BIT(4)
+#define PDU_HDT_RATE_MASK       0x1FU
+
+/* LL_HDT_CONFIG_REQ and LL_HDT_CONFIG_RSP */
+#define PDU_HDT_CFG_ACL_RX_WIN_GET(ws)     ((ws) & 0x03U)
+#define PDU_HDT_CFG_CIS_TX_WIN_GET(ws)     (((ws) >> 2) & 0x03U)
+#define PDU_HDT_CFG_CIS_RX_WIN_GET(ws)     (((ws) >> 4) & 0x03U)
+#define PDU_HDT_CFG_WIN_SIZES(acl_rx, cis_tx, cis_rx) \
+	((((acl_rx) - 1U) & 0x03U) | ((((cis_tx) - 1U) & 0x03U) << 2) | \
+	 ((((cis_rx) - 1U) & 0x03U) << 4))
+#define PDU_HDT_CFG_MAX_ACL_RX_OCTETS_MAX  0x1FEFU
+
 struct pdu_data_llctrl_hdt_config_req {
 	uint8_t  window_sizes;
 	uint16_t acl_rx_rates;

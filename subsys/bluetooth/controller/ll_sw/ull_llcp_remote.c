@@ -99,6 +99,7 @@ static bool proc_with_instant(struct proc_ctx *ctx)
 	case PROC_PERIODIC_SYNC:
 	case PROC_SUBRATE_UPDATE:
 	case PROC_FEATURE_PAGE_EXCHANGE:
+	case PROC_HDT_CONFIG:
 		return 0U;
 	case PROC_PHY_UPDATE:
 	case PROC_CONN_UPDATE:
@@ -326,6 +327,11 @@ void llcp_rr_rx(struct ll_conn *conn, struct proc_ctx *ctx, memq_link_t *link,
 		llcp_rp_comm_rx(conn, ctx, rx);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		llcp_rp_comm_rx(conn, ctx, rx);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 	case PROC_PERIODIC_SYNC:
 		llcp_rp_past_rx(conn, ctx, rx);
@@ -501,6 +507,11 @@ static void rr_act_run(struct ll_conn *conn)
 		llcp_rp_comm_run(conn, ctx, NULL);
 		break;
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		llcp_rp_comm_run(conn, ctx, NULL);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 	case PROC_PERIODIC_SYNC:
 		llcp_rp_past_run(conn, ctx, NULL);
@@ -973,6 +984,9 @@ static const struct proc_role new_proc_lut[] = {
 #if defined(CONFIG_BT_CTLR_EXT_FEAT_SET)
 	[PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ] = { PROC_FEATURE_PAGE_EXCHANGE, ACCEPT_ROLE_BOTH },
 #endif /* CONFIG_BT_CTLR_EXT_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	[PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ] = { PROC_HDT_CONFIG, ACCEPT_ROLE_BOTH },
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 	[PDU_DATA_LLCTRL_TYPE_PERIODIC_SYNC_IND] = { PROC_PERIODIC_SYNC, ACCEPT_ROLE_BOTH },
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER */

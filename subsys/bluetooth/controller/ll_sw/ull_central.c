@@ -321,6 +321,10 @@ uint8_t ll_create_connection(uint16_t scan_interval, uint16_t scan_window,
 	conn->phy_pref_rx = ull_conn_default_phy_rx_get();
 #endif /* CONFIG_BT_CTLR_PHY */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	ull_conn_hdt_pref_init(conn);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	conn->pause_rx_data = 0U;
 #endif /* CONFIG_BT_CTLR_LE_ENC */

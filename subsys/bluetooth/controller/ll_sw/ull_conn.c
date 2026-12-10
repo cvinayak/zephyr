@@ -168,6 +168,15 @@ static uint8_t default_phy_tx;
 static uint8_t default_phy_rx;
 #endif /* CONFIG_BT_CTLR_PHY */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* LE HDT PHY rates implemented by the emulation */
+#define HDT_RATES_SUPPORTED PDU_HDT_RATE_HDT2
+
+static uint8_t default_hdt_rates;
+static uint8_t default_hdt_mic_64;
+static uint8_t default_hdt_pkt_fmt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 static struct past_params default_past_params;
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER */
@@ -772,6 +781,99 @@ uint8_t ll_phy_default_set(uint8_t tx, uint8_t rx)
 
 	return 0;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t hdt_pkt_fmt_check(uint8_t pkt_fmt)
+{
+	if (pkt_fmt > BT_HCI_LE_HDT_PF1) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if ((pkt_fmt == BT_HCI_LE_HDT_PF1) &&
+	    ((LL_FEAT_PAGE1 & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) == 0U)) {
+		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+	}
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+uint8_t ll_hdt_default_params_set(uint8_t mic_len, uint8_t pkt_fmt, uint16_t rates)
+{
+	uint8_t err;
+
+	if (((mic_len != BT_HCI_LE_HDT_MIC_LEN_64) && (mic_len != BT_HCI_LE_HDT_MIC_LEN_128)) ||
+	    ((rates & ~PDU_HDT_RATE_MASK) != 0U)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	err = hdt_pkt_fmt_check(pkt_fmt);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	default_hdt_rates = rates;
+	default_hdt_mic_64 = (mic_len == BT_HCI_LE_HDT_MIC_LEN_64) ? 1U : 0U;
+	default_hdt_pkt_fmt = pkt_fmt;
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+uint8_t ll_phy_hdt_opts_set(uint16_t handle, uint16_t opts)
+{
+	struct ll_conn *conn;
+	uint8_t pkt_fmt;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	pkt_fmt = (opts & BT_HCI_LE_PHY_OPT_HDT_PF_MASK) >> 8;
+	err = hdt_pkt_fmt_check(pkt_fmt);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	conn->hdt_pref.rates = (opts >> 2) & PDU_HDT_RATE_MASK;
+	conn->hdt_pref.mic_64 = ((opts & BT_HCI_LE_PHY_OPT_HDT_MIC_64) != 0U) ? 1U : 0U;
+	conn->hdt_pref.pkt_fmt = pkt_fmt;
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+void ull_conn_hdt_pref_init(struct ll_conn *conn)
+{
+	conn->hdt_pref.rates = default_hdt_rates;
+	conn->hdt_pref.mic_64 = default_hdt_mic_64;
+	conn->hdt_pref.pkt_fmt = default_hdt_pkt_fmt;
+}
+
+/* Rates the local Controller allows on the ACL: the implemented rates the Host
+ * prefers, or all implemented rates when there is no such rate, limited to
+ * contiguous rates starting at the lowest one (Table 2.27).
+ */
+uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn)
+{
+	uint8_t rates;
+	uint8_t mask;
+	uint8_t bit;
+
+	rates = conn->hdt_pref.rates & HDT_RATES_SUPPORTED;
+	if (rates == 0U) {
+		rates = HDT_RATES_SUPPORTED;
+	}
+
+	bit = BIT(find_lsb_set(rates) - 1U);
+	mask = 0U;
+	while ((bit & rates) != 0U) {
+		mask |= bit;
+		bit <<= 1;
+	}
+
+	return mask;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 uint8_t ll_phy_req_send(uint16_t handle, uint8_t tx, uint8_t flags, uint8_t rx)
 {
@@ -2130,6 +2232,16 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 	    (max_tx_octets > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
 		max_tx_octets = PDU_HDT_EMU_PAYLOAD_SIZE_MAX;
 	}
+
+	/* Peer Max_ACL_RX_Octets_Per_Packet, one payload per packet */
+	if (lll->phy_tx == PHY_HDT) {
+		const struct ll_conn *conn = HDR_LLL2ULL(lll);
+		uint16_t peer_max_rx_octets = conn->llcp.hdt_cfg.max_acl_rx_octets;
+
+		if ((peer_max_rx_octets != 0U) && (max_tx_octets > peer_max_rx_octets)) {
+			max_tx_octets = peer_max_rx_octets;
+		}
+	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (max_tx_octets > lll->dle.eff.max_tx_octets) {
@@ -2217,6 +2329,11 @@ static int init_reset(void)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	default_phy_tx |= PHY_HDT;
 	default_phy_rx |= PHY_HDT;
+
+	/* HCI_LE_Set_HDT_Default_Parameters defaults */
+	default_hdt_rates = PDU_HDT_RATE_MASK;
+	default_hdt_mic_64 = 0U;
+	default_hdt_pkt_fmt = BT_HCI_LE_HDT_PF_ANY;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_PHY */
 
