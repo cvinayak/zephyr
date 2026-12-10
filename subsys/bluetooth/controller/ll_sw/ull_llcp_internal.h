@@ -312,6 +312,8 @@ struct proc_ctx {
 			uint8_t  pca_h;
 			/* LE HDT PHY rates allowed in both directions */
 			uint8_t  rates;
+			/* Payload Window Size fields of LL_CIS_REQ [v2] */
+			uint8_t  pws;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_CENTRAL_ISO)
 			uint32_t cig_sync_delay;

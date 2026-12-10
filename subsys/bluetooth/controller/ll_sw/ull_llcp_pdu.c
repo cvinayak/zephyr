@@ -1068,15 +1068,14 @@ void llcp_pdu_encode_cis_req(struct proc_ctx *ctx, struct pdu_data *pdu)
 
 		pdu->len = PDU_DATA_LLCTRL_LEN(cis_req_v2);
 
-		/* Same rates in both directions, packet format 0, a Payload
-		 * Window Size of 1 (encoded as 0), no Packet Configuration and
-		 * no MIC.
+		/* Same rates in both directions, the Payload Window Sizes, no
+		 * Packet Configuration and no MIC.
 		 */
 		p2->rates_c_to_p = sys_cpu_to_le16(ctx->data.cis_create.rates);
 		p2->rates_p_to_c = sys_cpu_to_le16(ctx->data.cis_create.rates);
 		p2->config_id = 0U;
 		p2->tl_group_id = 0U;
-		p2->pws_mic = 0U;
+		p2->pws_mic = ctx->data.cis_create.pws;
 		sys_put_le24(ctx->data.cis_create.se_length, p2->se_length);
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */

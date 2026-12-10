@@ -193,7 +193,9 @@ static void hdt_cfg_local_get(struct ll_conn *conn, struct proc_ctx *ctx)
 
 	/* Payloads per packet format 1 packet, an Rx buffer each */
 	acl_rx_win = MIN(PDU_HDT_ACL_RX_WIN_MAX, CONFIG_BT_CTLR_RX_BUFFERS);
-	ctx->data.hdt_cfg.window_sizes = PDU_HDT_CFG_WIN_SIZES(acl_rx_win, 1U, 1U);
+	ctx->data.hdt_cfg.window_sizes =
+		PDU_HDT_CFG_WIN_SIZES(acl_rx_win, ull_conn_hdt_cis_win_tx_get(conn),
+				      ull_conn_hdt_cis_win_rx_get(conn));
 	ctx->data.hdt_cfg.acl_rx_rates = ull_conn_hdt_rates_get(conn);
 
 	max_rx_octets = MIN(conn->lll.dle.local.max_rx_octets, PDU_HDT_EMU_PAYLOAD_SIZE_MAX);

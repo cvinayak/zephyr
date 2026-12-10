@@ -1033,17 +1033,6 @@ uint8_t ull_cp_cis_create(struct ll_conn *conn, struct ll_conn_iso_stream *cis)
 		const uint8_t enc_rx = (cis->lll.rx.bn != 0U) && (cis->lll.rx.max_pdu != 0U);
 
 		ctx->data.cis_create.pca_h = cis->lll.hdt.hpa[PDU_HPA_SIZE - 1U];
-
-		/* Rates received by both the peers, both directions use the
-		 * highest rate, HDT3 and faster rates are emulated using the
-		 * 4 Mbps radio mode.
-		 */
-		ctx->data.cis_create.rates = ull_conn_hdt_rates_get(conn) &
-					     ull_conn_hdt_peer_rx_rates_get(conn);
-		cis->lll.hdt.ri = ull_conn_hdt_ri_get(ctx->data.cis_create.rates);
-		cis->lll.hdt.tx_4m = (cis->lll.hdt.ri > 1U) ? 1U : 0U;
-		cis->lll.hdt.rx_4m = cis->lll.hdt.tx_4m;
-
 		ctx->data.cis_create.se_length =
 			PDU_CIS_MAX_US(cis->lll.tx.max_pdu, enc_tx, cis->lll.tx.phy) +
 			EVENT_IFS_US +

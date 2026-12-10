@@ -23,6 +23,8 @@ void ull_conn_hdt_pref_init(struct ll_conn *conn);
 uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn);
 uint8_t ull_conn_hdt_peer_rx_rates_get(struct ll_conn *conn);
 uint8_t ull_conn_hdt_ri_get(uint8_t rates);
+uint8_t ull_conn_hdt_cis_win_tx_get(struct ll_conn *conn);
+uint8_t ull_conn_hdt_cis_win_rx_get(struct ll_conn *conn);
 void ull_conn_default_past_param_set(uint8_t mode, uint16_t skip, uint16_t timeout,
 				     uint8_t cte_type);
 struct past_params ull_conn_default_past_param_get(void);

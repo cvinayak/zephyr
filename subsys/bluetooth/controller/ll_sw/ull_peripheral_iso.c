@@ -303,6 +303,11 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 		cis->lll.hdt.ri = tx_ri;
 		cis->lll.hdt.tx_4m = (tx_ri > 1U) ? 1U : 0U;
 		cis->lll.hdt.rx_4m = (rx_ri > 1U) ? 1U : 0U;
+
+		/* Payload Window Sizes validated with the LL_CIS_REQ [v2] */
+		cis->lll.hdt.win_rx = (req2->pws_mic & PDU_CIS_REQ_PWS_C_TO_P_MASK) + 1U;
+		cis->lll.hdt.win_tx = ((req2->pws_mic >> PDU_CIS_REQ_PWS_P_TO_C_POS) &
+				       PDU_CIS_REQ_PWS_P_TO_C_MASK) + 1U;
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

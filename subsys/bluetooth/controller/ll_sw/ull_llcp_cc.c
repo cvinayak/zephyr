@@ -306,11 +306,14 @@ static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 		const uint16_t rates_c_to_p = sys_le16_to_cpu(req->rates_c_to_p);
 		const uint16_t rates_p_to_c = sys_le16_to_cpu(req->rates_p_to_c);
 		const uint16_t rates = ull_conn_hdt_rates_get(conn);
+		const uint8_t win_c_to_p = (req->pws_mic & PDU_CIS_REQ_PWS_C_TO_P_MASK) + 1U;
+		const uint8_t win_p_to_c = ((req->pws_mic >> PDU_CIS_REQ_PWS_P_TO_C_POS) &
+					    PDU_CIS_REQ_PWS_P_TO_C_MASK) + 1U;
 
 		/* Both directions on the LE HDT PHY, LL_CIS_REQ [v2] or above,
 		 * at least one rate in each direction with data and only the
-		 * rates allowed by the local Controller, no packet format 1
-		 * features (Payload Window Size of 1, no MIC), and Max_PDU
+		 * rates allowed by the local Controller, Payload Window Sizes
+		 * supported by the local Controller, no MIC, and Max_PDU
 		 * within the emulated LE HDT PHY packet.
 		 */
 		if (!c_hdt || !p_hdt ||
@@ -320,7 +323,9 @@ static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 		    ((rates_c_to_p & ~rates) != 0U) || ((rates_p_to_c & ~rates) != 0U) ||
 		    ((req->v1.c_bn != 0U) && (rates_c_to_p == 0U)) ||
 		    ((req->v1.p_bn != 0U) && (rates_p_to_c == 0U)) ||
-		    (req->pws_mic != 0U)) {
+		    ((req->pws_mic & PDU_CIS_REQ_MIC_LENGTH) != 0U) ||
+		    (win_c_to_p > ull_conn_hdt_cis_win_rx_get(conn)) ||
+		    (win_p_to_c > ull_conn_hdt_cis_win_tx_get(conn))) {
 			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 		}
 
@@ -831,6 +836,48 @@ enum {
 	LP_CC_EVT_UNKNOWN,
 };
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* LE HDT PHY parameters that depend on the Feature Page and HDT Config
+ * exchanges queued before the CIS Create procedure, set when the LL_CIS_REQ is
+ * encoded.
+ */
+static void lp_cc_hdt_set(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	struct ll_conn_iso_stream *cis;
+
+	cis = ll_conn_iso_stream_get(ctx->data.cis_create.cis_handle);
+	if (cis->lll.tx.phy != PHY_HDT) {
+		return;
+	}
+
+	/* Rates received by both the peers, both directions use the highest
+	 * rate, HDT3 and faster rates are emulated using the 4 Mbps radio mode.
+	 */
+	ctx->data.cis_create.rates = ull_conn_hdt_rates_get(conn) &
+				     ull_conn_hdt_peer_rx_rates_get(conn);
+	cis->lll.hdt.ri = ull_conn_hdt_ri_get(ctx->data.cis_create.rates);
+	cis->lll.hdt.tx_4m = (cis->lll.hdt.ri > 1U) ? 1U : 0U;
+	cis->lll.hdt.rx_4m = cis->lll.hdt.tx_4m;
+
+	/* Packet format 1 with up to the payloads per packet both the peers
+	 * support in each direction.
+	 */
+	cis->lll.hdt.win_tx = 1U;
+	cis->lll.hdt.win_rx = 1U;
+	if (feature_peer_hdt_pf1(conn) && (conn->llcp.hdt_cfg.valid != 0U)) {
+		const uint8_t ws = conn->llcp.hdt_cfg.window_sizes;
+
+		cis->lll.hdt.win_tx = MIN(ull_conn_hdt_cis_win_tx_get(conn),
+					  PDU_HDT_CFG_CIS_RX_WIN_GET(ws) + 1U);
+		cis->lll.hdt.win_rx = MIN(ull_conn_hdt_cis_win_rx_get(conn),
+					  PDU_HDT_CFG_CIS_TX_WIN_GET(ws) + 1U);
+	}
+
+	ctx->data.cis_create.pws = (cis->lll.hdt.win_tx - 1U) |
+				   ((cis->lll.hdt.win_rx - 1U) << PDU_CIS_REQ_PWS_P_TO_C_POS);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void lp_cc_tx(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t opcode)
 {
 	struct node_tx *tx;
@@ -845,6 +892,9 @@ static void lp_cc_tx(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t opcode)
 	/* Encode LL Control PDU */
 	switch (opcode) {
 	case PDU_DATA_LLCTRL_TYPE_CIS_REQ:
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lp_cc_hdt_set(conn, ctx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		llcp_pdu_encode_cis_req(ctx, pdu);
 		break;
 	case PDU_DATA_LLCTRL_TYPE_CIS_IND:

@@ -114,6 +114,12 @@ struct lll_conn_iso_stream {
 		uint8_t tx_4m:1;
 		uint8_t rx_4m:1;
 		uint8_t :0;
+		/* Payload window sizes, 1 to 4, packet format 1 is used when
+		 * greater than 1.
+		 */
+		uint8_t win_tx:3;
+		uint8_t win_rx:3;
+		uint8_t :0;
 
 		/* Members written in LLL context */
 		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */

@@ -1078,6 +1078,38 @@ uint8_t ull_conn_hdt_ri_get(uint8_t rates)
 
 	return find_msb_set(rates);
 }
+
+/* Packet format 1 is used when supported by the local Controller and not
+ * excluded by the Host.
+ */
+static bool hdt_pf1_local(struct ll_conn *conn)
+{
+	return ((LL_FEAT_PAGE1 & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) != 0U) &&
+	       (conn->hdt_pref.pkt_fmt != BT_HCI_LE_HDT_PF0);
+}
+
+/* Payloads per packet format 1 packet the local Controller transmits on a
+ * CIS.
+ */
+uint8_t ull_conn_hdt_cis_win_tx_get(struct ll_conn *conn)
+{
+	return hdt_pf1_local(conn) ? PDU_HDT_CIS_WIN_MAX : 1U;
+}
+
+/* Payloads per packet format 1 packet the local Controller receives on a CIS,
+ * an ISO Rx buffer each.
+ */
+uint8_t ull_conn_hdt_cis_win_rx_get(struct ll_conn *conn)
+{
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+	return hdt_pf1_local(conn) ?
+	       MIN(PDU_HDT_CIS_WIN_MAX, CONFIG_BT_CTLR_ISO_RX_BUFFERS) : 1U;
+#else /* !CONFIG_BT_CTLR_CONN_ISO */
+	ARG_UNUSED(conn);
+
+	return 1U;
+#endif /* !CONFIG_BT_CTLR_CONN_ISO */
+}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 uint8_t ll_phy_req_send(uint16_t handle, uint8_t tx, uint8_t flags, uint8_t rx)
