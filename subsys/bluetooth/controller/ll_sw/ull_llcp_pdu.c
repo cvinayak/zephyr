@@ -477,6 +477,17 @@ void llcp_pdu_decode_phy_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	ctx->data.pu.instant = sys_le16_to_cpu(pdu->llctrl.phy_upd_ind.instant);
 	ctx->data.pu.c_to_p_phy = pdu->llctrl.phy_upd_ind.c_to_p_phy;
 	ctx->data.pu.p_to_c_phy = pdu->llctrl.phy_upd_ind.p_to_c_phy;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Address field is present in [v2] of the PDU */
+	if (pdu->len >= PDU_DATA_LLCTRL_LEN(phy_upd_ind_v2)) {
+		ctx->data.pu.hpa_present = 1U;
+		(void)memcpy(ctx->data.pu.hpa, pdu->llctrl.phy_upd_ind_v2.addr,
+			     sizeof(ctx->data.pu.hpa));
+	} else {
+		ctx->data.pu.hpa_present = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_PERIPHERAL */
 
@@ -489,6 +500,19 @@ void llcp_pdu_encode_phy_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	pdu->llctrl.phy_upd_ind.instant = sys_cpu_to_le16(ctx->data.pu.instant);
 	pdu->llctrl.phy_upd_ind.c_to_p_phy = ctx->data.pu.c_to_p_phy;
 	pdu->llctrl.phy_upd_ind.p_to_c_phy = ctx->data.pu.p_to_c_phy;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Use [v2] of the PDU to include the Address field when changing to
+	 * the LE HDT PHY, Refresh and MIC_Length are 0 as encryption is not
+	 * supported on the LE HDT PHY.
+	 */
+	if (ctx->data.pu.hpa_present != 0U) {
+		pdu->len = PDU_DATA_LLCTRL_LEN(phy_upd_ind_v2);
+		(void)memcpy(pdu->llctrl.phy_upd_ind_v2.addr, ctx->data.pu.hpa,
+			     sizeof(pdu->llctrl.phy_upd_ind_v2.addr));
+		pdu->llctrl.phy_upd_ind_v2.flags = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 void llcp_pdu_decode_phy_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
 {

@@ -1821,6 +1821,15 @@ static bool pdu_is_terminate(struct pdu_data *pdu)
 
 #define VALIDATE_PDU_LEN(pdu, type) (pdu->len == PDU_DATA_LLCTRL_LEN(type))
 
+/* PDUs with versions, a longer PDU of a later version is valid */
+#define VALIDATE_PDU_LEN_MIN(pdu, type) (pdu->len >= PDU_DATA_LLCTRL_LEN(type))
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define VALIDATE_PDU_LEN_PHY(pdu, type) VALIDATE_PDU_LEN_MIN(pdu, type)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define VALIDATE_PDU_LEN_PHY(pdu, type) VALIDATE_PDU_LEN(pdu, type)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_PERIPHERAL)
 static bool pdu_validate_conn_update_ind(struct pdu_data *pdu)
 {
@@ -1970,18 +1979,18 @@ static bool pdu_validate_fsu_rsp(struct pdu_data *pdu)
 #if defined(CONFIG_BT_CTLR_PHY)
 static bool pdu_validate_phy_req(struct pdu_data *pdu)
 {
-	return VALIDATE_PDU_LEN(pdu, phy_req);
+	return VALIDATE_PDU_LEN_PHY(pdu, phy_req);
 }
 #endif /* CONFIG_BT_CTLR_PHY */
 
 static bool pdu_validate_phy_rsp(struct pdu_data *pdu)
 {
-	return VALIDATE_PDU_LEN(pdu, phy_rsp);
+	return VALIDATE_PDU_LEN_PHY(pdu, phy_rsp);
 }
 
 static bool pdu_validate_phy_upd_ind(struct pdu_data *pdu)
 {
-	return VALIDATE_PDU_LEN(pdu, phy_upd_ind);
+	return VALIDATE_PDU_LEN_PHY(pdu, phy_upd_ind);
 }
 
 #if defined(CONFIG_BT_CTLR_MIN_USED_CHAN) && defined(CONFIG_BT_CENTRAL)

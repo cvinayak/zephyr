@@ -953,6 +953,43 @@ uint8_t ull_conn_default_phy_rx_get(void)
 }
 #endif /* CONFIG_BT_CTLR_PHY */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+bool ull_conn_hpa_is_valid(const uint8_t *hpa)
+{
+	/* HPA shall not be 0x8E_8942_BED6, i.e. the advertising physical
+	 * channel access address extended by 0x8E.
+	 */
+	static const uint8_t hpa_invalid[PDU_HPA_SIZE] = {
+		0xD6U, 0xBEU, 0x42U, 0x89U, 0x8EU
+	};
+
+	return memcmp(hpa, hpa_invalid, PDU_HPA_SIZE) != 0;
+}
+
+void ull_conn_hpa_generate(uint8_t *hpa)
+{
+	bool unique;
+
+	do {
+		if (mayfly_is_running() != 0U) {
+			(void)lll_csrand_isr_get(hpa, PDU_HPA_SIZE);
+		} else {
+			(void)lll_csrand_get(hpa, PDU_HPA_SIZE);
+		}
+
+		unique = ull_conn_hpa_is_valid(hpa);
+		for (uint16_t i = 0U; unique && (i < ARRAY_SIZE(conn_pool)); i++) {
+			const struct lll_conn *lll = &conn_pool[i].lll;
+
+			if ((lll->hdt.hpa_valid != 0U) &&
+			    (memcmp(lll->hdt.hpa, hpa, PDU_HPA_SIZE) == 0)) {
+				unique = false;
+			}
+		}
+	} while (!unique);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 void ull_conn_default_past_param_set(uint8_t mode, uint16_t skip, uint16_t timeout,
 				     uint8_t cte_type)
@@ -2029,6 +2066,17 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 		max_tx_octets = (lll->dle.eff.max_tx_time >> 1) - 11;
 		break;
 #endif /* CONFIG_BT_CTLR_PHY_4M */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PHY_HDT:
+		/* LE HDT PHY emulated using the LE 2M PHY, deduct the LE 2M
+		 * PHY packet overhead and the LE HDT PHY Control Header,
+		 * Initial Portion and CRC-32.
+		 */
+		max_tx_octets = (lll->dle.eff.max_tx_time >> 2) - 11 -
+				PDU_HDT_OVERHEAD_SIZE;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_PHY_CODED)
 	case PHY_CODED:

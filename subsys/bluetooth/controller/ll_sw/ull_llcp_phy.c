@@ -122,6 +122,33 @@ enum {
 /* Hardcoded instant delta +6 */
 #define PHY_UPDATE_INSTANT_DELTA 6
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static inline bool pu_hdt_allowed(struct ll_conn *conn)
+{
+#if defined(CONFIG_BT_CTLR_LE_ENC)
+	/* Encryption Key Schedule is not supported, hence the LE HDT PHY is
+	 * not used on an encrypted connection.
+	 */
+	return (conn->lll.enc_tx == 0U) && (conn->lll.enc_rx == 0U);
+#else /* !CONFIG_BT_CTLR_LE_ENC */
+	ARG_UNUSED(conn);
+
+	return true;
+#endif /* !CONFIG_BT_CTLR_LE_ENC */
+}
+
+/* Either both directions are on the LE HDT PHY or both are on GFSK PHYs,
+ * a PHY value of 0 means no change in that direction.
+ */
+static inline bool pu_hdt_symmetric(uint8_t tx, uint8_t rx, uint8_t cur_tx, uint8_t cur_rx)
+{
+	const uint8_t new_tx = (tx != 0U) ? tx : cur_tx;
+	const uint8_t new_rx = (rx != 0U) ? rx : cur_rx;
+
+	return (new_tx == PHY_HDT) == (new_rx == PHY_HDT);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CENTRAL)
 /* PHY preference order*/
 #if defined(CONFIG_BT_CTLR_PHY_4M)
@@ -136,7 +163,9 @@ enum {
 static inline uint8_t pu_select_phy(uint8_t phys)
 {
 	/* select only one phy, select preferred */
-	if ((phys & PHY_PREF_0) != 0U) {
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) && ((phys & PHY_HDT) != 0U)) {
+		return PHY_HDT;
+	} else if ((phys & PHY_PREF_0) != 0U) {
 		return PHY_PREF_0;
 	} else if (phys & PHY_PREF_1) {
 		return PHY_PREF_1;
@@ -151,8 +180,35 @@ static inline uint8_t pu_select_phy(uint8_t phys)
 
 static void pu_prep_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	uint8_t phys_tx = ctx->data.pu.tx;
+	uint8_t phys_rx = ctx->data.pu.rx;
+
+	if (!pu_hdt_allowed(conn)) {
+		phys_tx &= ~PHY_HDT;
+		phys_rx &= ~PHY_HDT;
+	}
+
+	ctx->data.pu.tx = pu_select_phy(phys_tx);
+	ctx->data.pu.rx = pu_select_phy(phys_rx);
+
+	if (!pu_hdt_symmetric(ctx->data.pu.tx, ctx->data.pu.rx, conn->lll.phy_tx,
+			      conn->lll.phy_rx)) {
+		/* Fallback to GFSK PHYs in both directions */
+		ctx->data.pu.tx = pu_select_phy(phys_tx & ~PHY_HDT);
+		ctx->data.pu.rx = pu_select_phy(phys_rx & ~PHY_HDT);
+
+		if (!pu_hdt_symmetric(ctx->data.pu.tx, ctx->data.pu.rx, conn->lll.phy_tx,
+				      conn->lll.phy_rx)) {
+			/* Leave both directions unchanged */
+			ctx->data.pu.tx = 0U;
+			ctx->data.pu.rx = 0U;
+		}
+	}
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
 	ctx->data.pu.tx = pu_select_phy(ctx->data.pu.tx);
 	ctx->data.pu.rx = pu_select_phy(ctx->data.pu.rx);
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 	if (ctx->data.pu.tx != conn->lll.phy_tx) {
 		ctx->data.pu.c_to_p_phy = ctx->data.pu.tx;
@@ -164,6 +220,22 @@ static void pu_prep_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 	} else {
 		ctx->data.pu.p_to_c_phy = 0U;
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Include the HPA when changing from GFSK PHYs to the LE HDT PHY, the
+	 * HPA is generated the first time and reused for the connection.
+	 */
+	if (ctx->data.pu.c_to_p_phy == PHY_HDT) {
+		if (conn->lll.hdt.hpa_valid != 0U) {
+			(void)memcpy(ctx->data.pu.hpa, conn->lll.hdt.hpa, sizeof(ctx->data.pu.hpa));
+		} else {
+			ull_conn_hpa_generate(ctx->data.pu.hpa);
+		}
+		ctx->data.pu.hpa_present = 1U;
+	} else {
+		ctx->data.pu.hpa_present = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_CENTRAL */
 
@@ -185,7 +257,20 @@ static uint8_t pu_select_phy_timing_restrict(struct ll_conn *conn, uint8_t phy_t
 	struct lll_conn *lll = &conn->lll;
 	const uint8_t phys = phy_tx | lll->phy_tx;
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	const uint8_t phy = phy_tx_time[phys & 0x07];
+
+	/* LE HDT PHY is emulated using the LE 2M PHY, its PDU time is longer
+	 * than the LE 2M PHY and shorter than the LE 1M PHY.
+	 */
+	if (((phys & PHY_HDT) != 0U) && ((phy == 0U) || (phy == PHY_2M))) {
+		return PHY_HDT;
+	}
+
+	return phy;
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
 	return phy_tx_time[phys];
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_PERIPHERAL */
 
@@ -208,8 +293,44 @@ static inline bool phy_validation_check_phy_ind(uint8_t phy)
 	 * maximum one bit set, and no bit set is rfu's
 	 */
 	return ((phy < 5 && phy != 3) ||
-		(IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) && (phy == PHY_4M)));
+		(IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) && (phy == PHY_4M)) ||
+		(IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) && (phy == PHY_HDT)));
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static bool pu_check_update_ind_hdt(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	const struct lll_conn *lll = &conn->lll;
+
+	if ((ctx->data.pu.c_to_p_phy != PHY_HDT) && (ctx->data.pu.p_to_c_phy != PHY_HDT)) {
+		return true;
+	}
+
+	/* Both directions shall be on the LE HDT PHY */
+	if (!pu_hdt_symmetric(ctx->data.pu.p_to_c_phy, ctx->data.pu.c_to_p_phy, lll->phy_tx,
+			      lll->phy_rx) || !pu_hdt_allowed(conn)) {
+		return false;
+	}
+
+	/* The Address shall be present when changing to the LE HDT PHY the
+	 * first time, and shall not change later.
+	 */
+	if (ctx->data.pu.hpa_present != 0U) {
+		if (!ull_conn_hpa_is_valid(ctx->data.pu.hpa)) {
+			return false;
+		}
+
+		if ((lll->hdt.hpa_valid != 0U) &&
+		    (memcmp(lll->hdt.hpa, ctx->data.pu.hpa, sizeof(ctx->data.pu.hpa)) != 0)) {
+			return false;
+		}
+	} else if (lll->hdt.hpa_valid == 0U) {
+		return false;
+	}
+
+	return true;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 static uint8_t pu_check_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 {
@@ -223,9 +344,18 @@ static uint8_t pu_check_update_ind(struct ll_conn *conn, struct proc_ctx *ctx)
 		ret = 1;
 	}
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((ret == 0U) && !pu_check_update_ind_hdt(conn, ctx)) {
+		/* Invalid behavior, connection will be terminated */
+		ctx->data.pu.error = BT_HCI_ERR_INVALID_LL_PARAM;
+
+		return 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* Both tx and rx PHY unchanged */
 	if (!((ctx->data.pu.c_to_p_phy | ctx->data.pu.p_to_c_phy) &
-	      (PHY_1M | PHY_2M | PHY_CODED | PHY_4M))) {
+	      (PHY_1M | PHY_2M | PHY_CODED | PHY_4M | PHY_HDT))) {
 		/* if no phy changes, quit procedure, and possibly signal host */
 		ctx->data.pu.error = BT_HCI_ERR_SUCCESS;
 		ret = 1;
@@ -257,6 +387,9 @@ static uint8_t pu_apply_phy_update(struct ll_conn *conn, struct proc_ctx *ctx)
 #if defined(CONFIG_BT_CTLR_PHY_4M)
 	phy_bitmask |= PHY_4M;
 #endif /* CONFIG_BT_CTLR_PHY_4M */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	phy_bitmask |= PHY_HDT;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	const uint8_t p_to_c_phy = ctx->data.pu.p_to_c_phy & phy_bitmask;
 	const uint8_t c_to_p_phy = ctx->data.pu.c_to_p_phy & phy_bitmask;
 
@@ -280,6 +413,14 @@ static uint8_t pu_apply_phy_update(struct ll_conn *conn, struct proc_ctx *ctx)
 		}
 #endif /* CONFIG_BT_CENTRAL */
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* HPA is associated with the connection at the instant */
+	if ((lll->phy_tx == PHY_HDT) && (ctx->data.pu.hpa_present != 0U)) {
+		(void)memcpy(lll->hdt.hpa, ctx->data.pu.hpa, sizeof(lll->hdt.hpa));
+		lll->hdt.hpa_valid = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	return ((old_tx != lll->phy_tx) || (old_rx != lll->phy_rx));
 }
@@ -1214,9 +1355,10 @@ static void rp_pu_st_wait_rx_phy_update_ind(struct ll_conn *conn, struct proc_ct
 			llcp_rr_prt_stop(conn);
 			ctx->state = RP_PU_STATE_WAIT_INSTANT;
 		} else {
-			if (ctx->data.pu.error == BT_HCI_ERR_INSTANT_PASSED) {
+			if ((ctx->data.pu.error == BT_HCI_ERR_INSTANT_PASSED) ||
+			    (ctx->data.pu.error == BT_HCI_ERR_INVALID_LL_PARAM)) {
 				/* Mark the connection for termination */
-				conn->llcp_terminate.reason_final = BT_HCI_ERR_INSTANT_PASSED;
+				conn->llcp_terminate.reason_final = ctx->data.pu.error;
 			}
 			rp_pu_complete(conn, ctx, evt, param);
 		}

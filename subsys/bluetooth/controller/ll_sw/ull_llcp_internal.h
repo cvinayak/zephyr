@@ -221,6 +221,10 @@ struct proc_ctx {
 			uint16_t instant;
 			uint8_t c_to_p_phy;
 			uint8_t p_to_c_phy;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint8_t hpa_present:1;
+			uint8_t hpa[PDU_HPA_SIZE];
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		} pu;
 #endif /* CONFIG_BT_CTLR_PHY */
 

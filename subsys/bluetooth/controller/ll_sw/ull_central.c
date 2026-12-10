@@ -227,6 +227,12 @@ uint8_t ll_create_connection(uint16_t scan_interval, uint16_t scan_window,
 	conn_lll->phy_rx = PHY_1M;
 #endif /* CONFIG_BT_CTLR_PHY */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	conn_lll->hdt.hpa_valid = 0U;
+	conn_lll->hdt.sn = 0U;
+	conn_lll->hdt.nesn = 0U;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	ull_dle_init(conn, PHY_1M);
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
