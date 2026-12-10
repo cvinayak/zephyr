@@ -37,6 +37,7 @@
 #include "lll_internal.h"
 #include "lll_tim_internal.h"
 #include "lll_prof_internal.h"
+#include "lll_hdt_internal.h"
 
 #include "isoal.h"
 
@@ -552,6 +553,12 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 
 	/* Encryption */
 	if (false) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if (cis_lll->tx.phy == PHY_HDT) {
+		lll_hdt_cis_tx_pkt_set(cis_lll,
+				       ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
+				       pdu_tx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (pdu_tx->len && conn_lll->enc_tx) {
@@ -1129,6 +1136,10 @@ static void isr_tx(void *param)
 
 	/* Encryption */
 	if (false) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if (cis_lll->rx.phy == PHY_HDT) {
+		lll_hdt_cis_rx_pkt_set(cis_lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (conn_lll->enc_rx) {
@@ -1597,6 +1608,22 @@ static void isr_rx(void *param)
 	/* Set the bit corresponding to CIS index */
 	trx_performed_bitmask |= (1U << LL_CIS_IDX_FROM_HANDLE(cis_lll->handle));
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Parse the LE HDT PHY packet into the ISO PDU buffer */
+	if ((crc_ok != 0U) && (cis_lll->rx.phy == PHY_HDT)) {
+		struct node_rx_pdu *node_rx;
+
+		node_rx = ull_iso_pdu_rx_alloc_peek(1U);
+		LL_ASSERT_DBG(node_rx);
+
+		if (!lll_hdt_cis_rx_pkt_parse(cis_lll,
+					      ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
+					      (void *)node_rx->pdu)) {
+			crc_ok = 0U;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (crc_ok) {
 		struct node_rx_pdu *node_rx;
 		struct pdu_cis *pdu_rx;
@@ -1608,7 +1635,7 @@ static void isr_rx(void *param)
 
 		/* Tx ACK */
 		if ((pdu_rx->nesn != cis_lll->sn) && (cis_lll->tx.bn_curr <= cis_lll->tx.bn)) {
-			cis_lll->sn++;
+			LLL_CIS_SN_INC(cis_lll);
 			cis_lll->tx.bn_curr++;
 			if ((cis_lll->tx.bn_curr > cis_lll->tx.bn) &&
 			    ((cis_lll->tx.payload_count / cis_lll->tx.bn) < cis_lll->event_count)) {
@@ -1630,7 +1657,7 @@ static void isr_rx(void *param)
 			struct lll_conn_iso_group *cig_lll;
 			struct node_rx_iso_meta *iso_meta;
 
-			cis_lll->nesn++;
+			LLL_CIS_NESN_INC(cis_lll);
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 			/* Get reference to ACL context */
@@ -1963,6 +1990,12 @@ static void isr_prepare_subevent(void *param)
 
 	/* Encryption */
 	if (false) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if (cis_lll->tx.phy == PHY_HDT) {
+		lll_hdt_cis_tx_pkt_set(cis_lll,
+				       ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
+				       pdu_tx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (pdu_tx->len && conn_lll->enc_tx) {
@@ -2203,7 +2236,7 @@ static void payload_count_flush(struct lll_conn_iso_stream *cis_lll)
 		     ((cis_lll->tx.bn_curr == cis_lll->tx.bn) &&
 		      ((cis_lll->tx.payload_count / cis_lll->tx.bn) < cis_lll->event_count)))) {
 			/* sn and nesn are 1-bit, only Least Significant bit is needed */
-			cis_lll->sn++;
+			LLL_CIS_SN_INC(cis_lll);
 			cis_lll->tx.bn_curr++;
 			if (cis_lll->tx.bn_curr > cis_lll->tx.bn) {
 				cis_lll->tx.payload_count += cis_lll->tx.bn;
@@ -2233,7 +2266,7 @@ static void payload_count_flush(struct lll_conn_iso_stream *cis_lll)
 			iso_rx_data_lost(cis_lll);
 
 			/* sn and nesn are 1-bit, only Least Significant bit is needed */
-			cis_lll->nesn++;
+			LLL_CIS_NESN_INC(cis_lll);
 			cis_lll->rx.bn_curr++;
 			if (cis_lll->rx.bn_curr > cis_lll->rx.bn) {
 				cis_lll->rx.payload_count += cis_lll->rx.bn;
@@ -2266,7 +2299,7 @@ static void payload_count_flush_or_inc_on_close(struct lll_conn_iso_stream *cis_
 		       ((((cis_lll->tx.payload_count / cis_lll->tx.bn) + cis_lll->tx.ft) ==
 			 (cis_lll->event_count + 1U)) && (u <= (cis_lll->nse + 1U)))) {
 			/* sn and nesn are 1-bit, only Least Significant bit is needed */
-			cis_lll->sn++;
+			LLL_CIS_SN_INC(cis_lll);
 			cis_lll->tx.bn_curr++;
 			if (cis_lll->tx.bn_curr > cis_lll->tx.bn) {
 				cis_lll->tx.payload_count += cis_lll->tx.bn;
@@ -2308,7 +2341,7 @@ payload_count_flush_or_inc_on_close_rx:
 			iso_rx_data_lost(cis_lll);
 
 			/* sn and nesn are 1-bit, only Least Significant bit is needed */
-			cis_lll->nesn++;
+			LLL_CIS_NESN_INC(cis_lll);
 			cis_lll->rx.bn_curr++;
 			if (cis_lll->rx.bn_curr > cis_lll->rx.bn) {
 				cis_lll->rx.payload_count += cis_lll->rx.bn;
@@ -2360,7 +2393,7 @@ static void payload_count_lazy_update(struct lll_conn_iso_stream *cis_lll, uint1
 			       ((((cis_lll->tx.payload_count / cis_lll->tx.bn) + cis_lll->tx.ft) ==
 				 cis_lll->event_count) && (u <= cis_lll->nse))) {
 				/* sn and nesn are 1-bit, only Least Significant bit is needed */
-				cis_lll->sn++;
+				LLL_CIS_SN_INC(cis_lll);
 				cis_lll->tx.bn_curr++;
 				if (cis_lll->tx.bn_curr > cis_lll->tx.bn) {
 					cis_lll->tx.payload_count += cis_lll->tx.bn;
@@ -2396,7 +2429,7 @@ static void payload_count_lazy_update(struct lll_conn_iso_stream *cis_lll, uint1
 				iso_rx_data_lost(cis_lll);
 
 				/* sn and nesn are 1-bit, only Least Significant bit is needed */
-				cis_lll->nesn++;
+				LLL_CIS_NESN_INC(cis_lll);
 				cis_lll->rx.bn_curr++;
 				if (cis_lll->rx.bn_curr > cis_lll->rx.bn) {
 					cis_lll->rx.payload_count += cis_lll->rx.bn;
