@@ -450,7 +450,7 @@ void radio_phy_set(uint8_t phy, uint8_t flags)
 {
 	uint32_t mode;
 
-	mode = hal_radio_phy_mode_get(phy, flags);
+	mode = hal_radio_phy_mode_get(PHY_GFSK(phy), flags);
 
 	NRF_RADIO->MODE = (mode << RADIO_MODE_MODE_Pos) & RADIO_MODE_MODE_Msk;
 
@@ -672,17 +672,17 @@ void radio_pkt_tx_set(void *tx_packet)
 
 uint32_t radio_tx_ready_delay_get(uint8_t phy, uint8_t flags)
 {
-	return hal_radio_tx_ready_delay_us_get(phy, flags);
+	return hal_radio_tx_ready_delay_us_get(PHY_GFSK(phy), flags);
 }
 
 uint32_t radio_tx_chain_delay_get(uint8_t phy, uint8_t flags)
 {
-	return hal_radio_tx_chain_delay_us_get(phy, flags);
+	return hal_radio_tx_chain_delay_us_get(PHY_GFSK(phy), flags);
 }
 
 uint32_t radio_rx_ready_delay_get(uint8_t phy, uint8_t flags)
 {
-	return hal_radio_rx_ready_delay_us_get(phy, flags);
+	return hal_radio_rx_ready_delay_us_get(PHY_GFSK(phy), flags);
 }
 
 uint32_t radio_rx_address_delay_get(uint8_t phy, uint8_t flags)
@@ -692,7 +692,7 @@ uint32_t radio_rx_address_delay_get(uint8_t phy, uint8_t flags)
 
 uint32_t radio_rx_chain_delay_get(uint8_t phy, uint8_t flags)
 {
-	return hal_radio_rx_chain_delay_us_get(phy, flags);
+	return hal_radio_rx_chain_delay_us_get(PHY_GFSK(phy), flags);
 }
 
 void radio_rx_enable(void)
@@ -1036,6 +1036,9 @@ void sw_switch(uint8_t dir_curr, uint8_t dir_next, uint8_t phy_curr, uint8_t fla
 #endif /* CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE */
 	uint32_t cc_val;
 	uint32_t delay;
+
+	phy_curr = PHY_GFSK(phy_curr);
+	phy_next = PHY_GFSK(phy_next);
 
 	hal_radio_sw_switch_setup(sw_tifs_toggle);
 

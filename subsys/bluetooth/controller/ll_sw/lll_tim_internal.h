@@ -26,5 +26,8 @@ static inline uint32_t addr_us_get(uint8_t phy)
 	case BIT(3):
 		return 12;
 #endif /* CONFIG_BT_CTLR_PHY_4M */
+	case BIT(4):
+		/* LE HDT PHY emulated using LE 2M PHY radio mode */
+		return 24;
 	}
 }
