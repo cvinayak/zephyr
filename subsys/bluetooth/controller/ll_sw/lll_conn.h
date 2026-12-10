@@ -241,6 +241,15 @@ struct lll_conn {
 		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
 		uint8_t sn:3;
 		uint8_t nesn:3;
+
+		/* Payload CurrentPayloadNumber transmitted at least once */
+		uint8_t sent:1;
+		/* Flow control state is STOP */
+		uint8_t stop:1;
+		/* Payload at the head of the Tx queue held back by STOP */
+		uint8_t held:1;
+		/* Invalid Packet Format received, terminate the connection */
+		uint8_t fmt_err:1;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
