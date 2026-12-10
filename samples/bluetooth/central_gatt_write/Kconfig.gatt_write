@@ -41,6 +41,13 @@ config USE_DATA_PAUSE_MS
 	  high throughput and continuing with the next iteration. Zero disables
 	  the pause.
 
+config USE_PHY_UPDATE_HDT
+	bool "Test PHY Update to LE HDT PHY"
+	depends on BT_USER_PHY_UPDATE
+	help
+	  Include PHY Updates to and from the LE HDT PHY in the PHY Update
+	  iterations, and finally stay on the LE HDT PHY.
+
 config USE_NOTIFY
 	bool "Use GATT Notifications instead of Write without Response"
 	help
