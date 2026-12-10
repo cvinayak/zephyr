@@ -129,8 +129,13 @@ are handled as a CRC error.
       already has page 1.
 - [ ] HCI LE Read All Local Supported Features / LE Read All Remote
       Features (optional; Host already has `BT_LE_EXTENDED_FEAT_SET`)
-- [ ] `HCI_LE_Set_HDT_Default_Parameters` (0x00BC)
-- [ ] HDT Configuration Exchange (`LL_HDT_CONFIG_REQ/RSP`)
+- [x] M8b: `HCI_LE_Set_HDT_Default_Parameters` (0x00BC, supported
+      commands octet 52 bit 1), per-connection HDT preferences from
+      `HCI_LE_Set_PHY` PHY_Options bits 2..9, HDT Configuration Exchange
+      (`LL_HDT_CONFIG_REQ/RSP`, 0x42/0x43) queued after the feature
+      exchanges; the peer Max_ACL_RX_Octets_Per_Packet caps HDT Tx octets.
+      Verified on bsim: both sides exchange window 1, rates HDT2,
+      242 octets.
 - [ ] `LL_LENGTH_REQ/RSP` [v2] PHY_S, separate HDT data length set
 
 ### M9: Packet formats and rates
