@@ -4549,6 +4549,18 @@ int bt_conn_le_data_len_update(struct bt_conn *conn,
 #endif /* CONFIG_BT_USER_DATA_LEN_UPDATE */
 
 #if defined(CONFIG_BT_USER_PHY_UPDATE)
+static uint8_t gap_phys_to_hci_prefer(uint8_t gap_phys)
+{
+	uint8_t hci_phys;
+
+	hci_phys = gap_phys & (BT_GAP_LE_PHY_1M | BT_GAP_LE_PHY_2M | BT_GAP_LE_PHY_CODED);
+	if ((gap_phys & BT_GAP_LE_PHY_HDT) != 0U) {
+		hci_phys |= BT_HCI_LE_PHY_PREFER_HDT;
+	}
+
+	return hci_phys;
+}
+
 int bt_conn_le_phy_update(struct bt_conn *conn,
 			  const struct bt_conn_le_phy_param *param)
 {
@@ -4590,8 +4602,8 @@ int bt_conn_le_phy_update(struct bt_conn *conn,
 		all_phys |= BT_HCI_LE_PHY_RX_ANY;
 	}
 
-	return bt_le_set_phy(conn, all_phys, param->pref_tx_phy,
-			     param->pref_rx_phy, phy_opts);
+	return bt_le_set_phy(conn, all_phys, gap_phys_to_hci_prefer(param->pref_tx_phy),
+			     gap_phys_to_hci_prefer(param->pref_rx_phy), phy_opts);
 }
 
 int bt_conn_le_set_default_phy(uint8_t pref_tx_phy, uint8_t pref_rx_phy)
