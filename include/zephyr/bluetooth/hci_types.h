@@ -1646,6 +1646,17 @@ struct bt_hci_rp_le_set_data_len {
 	uint16_t handle;
 } __packed;
 
+#define BT_HCI_LE_DATA_LEN_PHYS_GFSK            0x00
+#define BT_HCI_LE_DATA_LEN_PHYS_HDT             0x01
+
+#define BT_HCI_OP_LE_SET_DATA_LEN_V2            BT_OP(BT_OGF_LE, 0x00AA) /* 0x20AA */
+struct bt_hci_cp_le_set_data_len_v2 {
+	uint16_t handle;
+	uint16_t tx_octets;
+	uint16_t tx_time;
+	uint8_t  phys;
+} __packed;
+
 #define BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN      BT_OP(BT_OGF_LE, 0x0023) /* 0x2023 */
 struct bt_hci_rp_le_read_default_data_len {
 	uint8_t  status;
@@ -3950,6 +3961,16 @@ struct bt_hci_evt_le_data_len_change {
 	uint16_t max_rx_time;
 } __packed;
 
+#define BT_HCI_EVT_LE_DATA_LEN_CHANGE_V2        0x39
+struct bt_hci_evt_le_data_len_change_v2 {
+	uint16_t handle;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint16_t max_rx_octets;
+	uint16_t max_rx_time;
+	uint8_t  phys;
+} __packed;
+
 #define BT_HCI_EVT_LE_P256_PUBLIC_KEY_COMPLETE  0x08
 struct bt_hci_evt_le_p256_public_key_complete {
 	uint8_t status;
@@ -4946,6 +4967,9 @@ struct bt_hci_evt_le_conn_rate_change {
 
 /** Event mask for LE CS Read Remote Supported Capabilities Complete (v2). */
 #define BT_EVT_MASK_LE_CS_READ_REMOTE_SUPPORTED_CAPABILITIES_COMPLETE_V2 BT_EVT_BIT(55)
+
+/** Event mask for LE Data Length Change (v2). */
+#define BT_EVT_MASK_LE_DATA_LEN_CHANGE_V2       BT_EVT_BIT(56)
 
 /** HCI Error Codes, BT Core Spec v5.4 [Vol 1, Part F]. */
 #define BT_HCI_ERR_SUCCESS                      0x00
