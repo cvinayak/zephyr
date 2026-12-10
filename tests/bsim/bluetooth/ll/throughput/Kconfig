@@ -2,3 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 source "$(ZEPHYR_BASE)/samples/bluetooth/central_gatt_write/Kconfig"
+
+config TEST_HDT_PACKET_FORMAT_1
+	bool "Test LE HDT PHY packet format 1"
+	depends on USE_PHY_UPDATE_HDT
+	help
+	  Data Length smaller than the Host ACL data, transmitted as multiple
+	  payloads in a packet format 1 packet on the LE HDT PHY.

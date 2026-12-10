@@ -69,5 +69,6 @@ app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-notify.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-notify_simplex.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-sci.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-hdt.conf compile
+app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-hdt_pf1.conf compile
 
 wait_for_background_jobs

@@ -29,7 +29,13 @@
  * peripheral sample is referenced using a pointer and the pointer will be used
  * to setup the throughput measurement countdown.
  */
-#if defined(CONFIG_USE_PHY_UPDATE_HDT)
+#if defined(CONFIG_TEST_HDT_PACKET_FORMAT_1)
+/* As below, the peripheral completes its count within the time the central
+ * waits after completing its count.
+ */
+#define COUNT_CENTRAL    20000U
+#define COUNT_PERIPHERAL 20450U
+#elif defined(CONFIG_USE_PHY_UPDATE_HDT)
 /* Two additional PHY Update iterations, to the LE HDT PHY and back to 2M, before
  * finally staying on the LE HDT PHY.
  */
