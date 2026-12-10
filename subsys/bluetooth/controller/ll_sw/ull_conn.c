@@ -720,6 +720,49 @@ uint8_t ll_length_req_send(uint16_t handle, uint16_t tx_octets, uint16_t tx_time
 	return 0;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint8_t ll_length_req_v2_send(uint16_t handle, uint16_t tx_octets, uint16_t tx_time,
+			      uint8_t phys)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		return ll_length_req_send(handle, tx_octets, tx_time);
+	}
+
+	if (phys != PDU_LENGTH_PHY_S_HDT) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PARAM_CHECK) &&
+	    (!IN_RANGE(tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) ||
+	     !IN_RANGE(tx_time, PDU_HDT_DLE_TIME_MIN, PDU_DC_PAYLOAD_TIME_MAX_CODED))) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	if (!feature_peer_hdt(conn)) {
+		return BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+
+	err = ull_cp_hdt_data_length_update(conn, tx_octets, tx_time);
+	if (err) {
+		return err;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && conn->lll.role) {
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 void ll_length_default_get(uint16_t *max_tx_octets, uint16_t *max_tx_time)
 {
 	*max_tx_octets = default_tx_octets;
@@ -2154,6 +2197,8 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 #if defined(CONFIG_BT_CTLR_PHY)
+	uint16_t eff_tx_octets;
+
 	switch (lll->phy_tx_time) {
 	default:
 	case PHY_1M:
@@ -2188,7 +2233,7 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 		 * PHY packet overhead and the LE HDT PHY Control Header,
 		 * Initial Portion and CRC-32.
 		 */
-		max_tx_octets = (lll->dle.eff.max_tx_time >> 2) - 11 -
+		max_tx_octets = (lll->dle_hdt.eff.max_tx_time >> 2) - 11 -
 				PDU_HDT_OVERHEAD_SIZE;
 		break;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -2244,8 +2289,16 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
-	if (max_tx_octets > lll->dle.eff.max_tx_octets) {
-		max_tx_octets = lll->dle.eff.max_tx_octets;
+	eff_tx_octets = lll->dle.eff.max_tx_octets;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->phy_tx == PHY_HDT) {
+		eff_tx_octets = lll->dle_hdt.eff.max_tx_octets;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	if (max_tx_octets > eff_tx_octets) {
+		max_tx_octets = eff_tx_octets;
 	}
 
 #else /* !CONFIG_BT_CTLR_PHY */
@@ -3490,6 +3543,142 @@ uint8_t ull_dle_update_eff_tx(struct ll_conn *conn)
 	return dle_changed;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t dle_hdt_update_eff_rx(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t eff_rx_octets;
+	uint16_t eff_rx_time;
+	uint8_t dle_changed;
+
+	eff_rx_octets = MAX(MIN(lll->dle_hdt.local.max_rx_octets,
+				lll->dle_hdt.remote.max_tx_octets), PDU_HDT_DLE_OCTETS_MIN);
+	eff_rx_time = MAX(MIN(lll->dle_hdt.local.max_rx_time, lll->dle_hdt.remote.max_tx_time),
+			  PDU_HDT_DLE_TIME_MIN);
+
+	dle_changed = ((eff_rx_octets != lll->dle_hdt.eff.max_rx_octets) ||
+		       (eff_rx_time != lll->dle_hdt.eff.max_rx_time)) ? 1U : 0U;
+
+	lll->dle_hdt.eff.max_rx_octets = eff_rx_octets;
+	lll->dle_hdt.eff.max_rx_time = eff_rx_time;
+
+	return dle_changed;
+}
+
+static uint8_t dle_hdt_update_eff_tx(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t eff_tx_octets;
+	uint16_t eff_tx_time;
+	uint8_t dle_changed;
+
+	eff_tx_octets = MAX(MIN(lll->dle_hdt.local.max_tx_octets,
+				lll->dle_hdt.remote.max_rx_octets), PDU_HDT_DLE_OCTETS_MIN);
+	eff_tx_time = MAX(MIN(lll->dle_hdt.local.max_tx_time, lll->dle_hdt.remote.max_rx_time),
+			  PDU_HDT_DLE_TIME_MIN);
+
+	dle_changed = ((eff_tx_octets != lll->dle_hdt.eff.max_tx_octets) ||
+		       (eff_tx_time != lll->dle_hdt.eff.max_tx_time)) ? 1U : 0U;
+
+	lll->dle_hdt.eff.max_tx_octets = eff_tx_octets;
+	lll->dle_hdt.eff.max_tx_time = eff_tx_time;
+
+	return dle_changed;
+}
+
+/* Local LE HDT PHY data length values, limited by the emulated payload size
+ * and the Data PDU buffer sizes.
+ */
+static void dle_hdt_local_trim(uint16_t *octets, uint16_t *time, uint16_t octets_max)
+{
+	*octets = CLAMP(*octets, PDU_HDT_DLE_OCTETS_MIN,
+			MIN(octets_max, PDU_HDT_EMU_PAYLOAD_SIZE_MAX));
+	*time = CLAMP(*time, PDU_HDT_DLE_TIME_MIN,
+		      MAX(MIN(PDU_HDT_EMU_MAX_US(*octets), PDU_HDT_DLE_TIME_MAX),
+			  PDU_HDT_DLE_TIME_MIN));
+}
+
+void ull_dle_hdt_local_tx_update(struct ll_conn *conn, uint16_t tx_octets, uint16_t tx_time)
+{
+	dle_hdt_local_trim(&tx_octets, &tx_time, LL_LENGTH_OCTETS_TX_MAX);
+
+	conn->lll.dle_hdt.local.max_tx_octets = tx_octets;
+	conn->lll.dle_hdt.local.max_tx_time = tx_time;
+}
+
+static void dle_hdt_init(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t rx_octets = UINT16_MAX;
+	uint16_t rx_time = UINT16_MAX;
+
+	/* Locally supported maximum values */
+	ull_dle_hdt_local_tx_update(conn, UINT16_MAX, UINT16_MAX);
+	dle_hdt_local_trim(&rx_octets, &rx_time, LL_LENGTH_OCTETS_RX_MAX);
+	lll->dle_hdt.local.max_rx_octets = rx_octets;
+	lll->dle_hdt.local.max_rx_time = rx_time;
+
+	/* Remote values default to refConnDflt, Core v7.0 Vol 6, Part B, 4.5.10 */
+	lll->dle_hdt.remote.max_tx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	lll->dle_hdt.remote.max_rx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	lll->dle_hdt.remote.max_tx_time = PDU_HDT_DLE_TIME_DFLT;
+	lll->dle_hdt.remote.max_rx_time = PDU_HDT_DLE_TIME_DFLT;
+
+	(void)memset(&lll->dle_hdt.eff, 0, sizeof(lll->dle_hdt.eff));
+	(void)dle_hdt_update_eff_rx(conn);
+	(void)dle_hdt_update_eff_tx(conn);
+}
+
+bool ull_dle_hdt_update_required(struct ll_conn *conn)
+{
+	const struct data_pdu_length *local = &conn->lll.dle_hdt.local;
+
+	return (local->max_tx_octets != PDU_HDT_DLE_OCTETS_DFLT) ||
+	       (local->max_rx_octets != PDU_HDT_DLE_OCTETS_DFLT) ||
+	       (local->max_tx_time != PDU_HDT_DLE_TIME_DFLT) ||
+	       (local->max_rx_time != PDU_HDT_DLE_TIME_DFLT);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+uint8_t ull_dle_update_eff_rx_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return dle_hdt_update_eff_rx(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff_rx(conn);
+}
+
+uint8_t ull_dle_update_eff_tx_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return dle_hdt_update_eff_tx(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff_tx(conn);
+}
+
+uint8_t ull_dle_update_eff_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		uint8_t dle_changed;
+
+		/* Note that we must use bitwise or and not logical or */
+		dle_changed = dle_hdt_update_eff_rx(conn);
+		dle_changed |= dle_hdt_update_eff_tx(conn);
+
+		return dle_changed;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff(conn);
+}
+
 static void ull_len_data_length_trim(uint16_t *tx_octets, uint16_t *tx_time)
 {
 #if defined(CONFIG_BT_CTLR_PHY_CODED)
@@ -3559,6 +3748,10 @@ void ull_dle_init(struct ll_conn *conn, uint8_t phy)
 	 * for initialisation
 	 */
 	(void)ull_dle_update_eff(conn);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	dle_hdt_init(conn);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	/* Check whether the controller should perform a data length update after
 	 * connection is established

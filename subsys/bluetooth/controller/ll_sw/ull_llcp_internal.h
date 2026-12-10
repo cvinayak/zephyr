@@ -233,6 +233,8 @@ struct proc_ctx {
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 		struct {
 			uint8_t ntf_dle;
+			/* PHY_S, the data length set the procedure applies to */
+			uint8_t phy_s;
 		} dle;
 #endif
 		/* Frame Space Update */
@@ -869,12 +871,11 @@ bool llcp_rp_chmu_awaiting_instant(struct proc_ctx *ctx);
 /*
  * Data Length Update Procedure Helper
  */
-void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_ntf_encode_length_change(struct ll_conn *conn,
-					struct pdu_data *pdu);
+void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+uint8_t llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
+void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
 
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 

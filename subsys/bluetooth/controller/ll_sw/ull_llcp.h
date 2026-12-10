@@ -302,6 +302,12 @@ const uint8_t *ull_cp_chan_map_update_pending(struct ll_conn *conn);
  */
 uint8_t ull_cp_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
 				  uint16_t max_tx_time);
+
+/**
+ * @brief Initiate a Data Length Update Procedure for the LE HDT PHY data length set.
+ */
+uint8_t ull_cp_hdt_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
+				      uint16_t max_tx_time);
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 /**
  * @brief Initiate a CTE Request Procedure.

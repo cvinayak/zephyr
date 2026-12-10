@@ -1025,6 +1025,8 @@ static void read_supported_commands(struct net_buf *buf, struct net_buf **evt)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* LE Set HDT Default Parameters */
 	rp->commands[52] |= BIT(1);
+	/* LE Set Data Length [v2] */
+	rp->commands[52] |= BIT(3);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 	/* LE Request Peer SCA */
@@ -2864,6 +2866,27 @@ static void le_set_data_len(struct net_buf *buf, struct net_buf **evt)
 	rp->status = status;
 	rp->handle = sys_cpu_to_le16(handle);
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void le_set_data_len_v2(struct net_buf *buf, struct net_buf **evt)
+{
+	struct bt_hci_cp_le_set_data_len_v2 *cmd = (void *)buf->data;
+	struct bt_hci_rp_le_set_data_len *rp;
+	uint16_t tx_octets;
+	uint16_t tx_time;
+	uint16_t handle;
+	uint8_t status;
+
+	handle = sys_le16_to_cpu(cmd->handle);
+	tx_octets = sys_le16_to_cpu(cmd->tx_octets);
+	tx_time = sys_le16_to_cpu(cmd->tx_time);
+	status = ll_length_req_v2_send(handle, tx_octets, tx_time, cmd->phys);
+
+	rp = hci_cmd_complete(evt, sizeof(*rp));
+	rp->status = status;
+	rp->handle = sys_cpu_to_le16(handle);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 static void le_read_default_data_len(struct net_buf *buf, struct net_buf **evt)
 {
@@ -5083,6 +5106,12 @@ static int controller_cmd_handle(uint16_t  ocf, struct net_buf *cmd,
 	case BT_OCF(BT_HCI_OP_LE_SET_DATA_LEN):
 		le_set_data_len(cmd, evt);
 		break;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case BT_OCF(BT_HCI_OP_LE_SET_DATA_LEN_V2):
+		le_set_data_len_v2(cmd, evt);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	case BT_OCF(BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN):
 		le_read_default_data_len(cmd, evt);
@@ -9623,6 +9652,28 @@ static void le_data_len_change(struct pdu_data *pdu_data, uint16_t handle,
 			       struct net_buf *buf)
 {
 	struct bt_hci_evt_le_data_len_change *sep;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* PHY_S is present for the LE HDT PHY data length set */
+	if (pdu_data->len > PDU_DATA_LLCTRL_LEN(length_rsp)) {
+		struct bt_hci_evt_le_data_len_change_v2 *sep_v2;
+
+		if (!(event_mask & BT_EVT_MASK_LE_META_EVENT) ||
+		    !(le_event_mask & BT_EVT_MASK_LE_DATA_LEN_CHANGE_V2)) {
+			return;
+		}
+
+		sep_v2 = meta_evt(buf, BT_HCI_EVT_LE_DATA_LEN_CHANGE_V2, sizeof(*sep_v2));
+		sep_v2->handle = sys_cpu_to_le16(handle);
+		sep_v2->max_tx_octets = pdu_data->llctrl.length_rsp.max_tx_octets;
+		sep_v2->max_tx_time = pdu_data->llctrl.length_rsp.max_tx_time;
+		sep_v2->max_rx_octets = pdu_data->llctrl.length_rsp.max_rx_octets;
+		sep_v2->max_rx_time = pdu_data->llctrl.length_rsp.max_rx_time;
+		sep_v2->phys = BT_HCI_LE_DATA_LEN_PHYS_HDT;
+
+		return;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (!(event_mask & BT_EVT_MASK_LE_META_EVENT) ||
 	    !(le_event_mask & BT_EVT_MASK_LE_DATA_LEN_CHANGE)) {

@@ -640,7 +640,7 @@ static void pu_dle_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 		ntf->hdr.handle = conn->lll.handle;
 		pdu = (struct pdu_data *)ntf->pdu;
 
-		llcp_ntf_encode_length_change(conn, pdu);
+		llcp_ntf_encode_length_change(conn, pdu, PDU_LENGTH_PHY_S_GFSK);
 	}
 
 	/* Enqueue notification towards LL */

@@ -766,6 +766,23 @@ static uint8_t hdt_prerequisites(struct ll_conn *conn)
 		return BT_HCI_ERR_CMD_DISALLOWED;
 	}
 
+	/* Local LE HDT PHY data length values differ from refConnDflt, Core v7.0
+	 * Vol 6, Part B, 4.5.10.
+	 */
+	if ((conn->llcp.hdt_cfg.dle_queued == 0U) && ull_dle_hdt_update_required(conn)) {
+		struct proc_ctx *ctx;
+
+		ctx = llcp_create_local_procedure(PROC_DATA_LENGTH_UPDATE);
+		if (!ctx) {
+			return BT_HCI_ERR_CMD_DISALLOWED;
+		}
+
+		ctx->data.dle.phy_s = PDU_LENGTH_PHY_S_HDT;
+		llcp_lr_enqueue(conn, ctx);
+
+		conn->llcp.hdt_cfg.dle_queued = 1U;
+	}
+
 	return BT_HCI_ERR_SUCCESS;
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -1069,6 +1086,28 @@ uint8_t ull_cp_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
 
 	return BT_HCI_ERR_SUCCESS;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint8_t ull_cp_hdt_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
+				      uint16_t max_tx_time)
+{
+	struct proc_ctx *ctx;
+
+	ctx = llcp_create_local_procedure(PROC_DATA_LENGTH_UPDATE);
+	if (!ctx) {
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	ctx->data.dle.phy_s = PDU_LENGTH_PHY_S_HDT;
+
+	/* Apply update to local LE HDT PHY data length set */
+	ull_dle_hdt_local_tx_update(conn, max_tx_octets, max_tx_time);
+
+	llcp_lr_enqueue(conn, ctx);
+
+	return BT_HCI_ERR_SUCCESS;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
@@ -2051,13 +2090,13 @@ static bool pdu_validate_ping_rsp(struct pdu_data *pdu)
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 static bool pdu_validate_length_req(struct pdu_data *pdu)
 {
-	return VALIDATE_PDU_LEN(pdu, length_req);
+	return VALIDATE_PDU_LEN_PHY(pdu, length_req);
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 static bool pdu_validate_length_rsp(struct pdu_data *pdu)
 {
-	return VALIDATE_PDU_LEN(pdu, length_rsp);
+	return VALIDATE_PDU_LEN_PHY(pdu, length_rsp);
 }
 
 #if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)

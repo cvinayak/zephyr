@@ -652,7 +652,8 @@ void llcp_pdu_decode_chan_map_update_ind(struct proc_ctx *ctx, struct pdu_data *
 static void encode_length_req_rsp_common(struct pdu_data *pdu,
 					 struct pdu_data_llctrl_length_req_rsp_common *p,
 					 const uint8_t opcode,
-					 const struct data_pdu_length *dle)
+					 const struct data_pdu_length *dle,
+					 const uint8_t phy_s)
 {
 	pdu->ll_id = PDU_DATA_LLID_CTRL;
 	/* The '+ 1U' is to count in opcode octet, the first member of struct pdu_data_llctrl */
@@ -662,30 +663,59 @@ static void encode_length_req_rsp_common(struct pdu_data *pdu,
 	p->max_tx_octets = sys_cpu_to_le16(dle->max_tx_octets);
 	p->max_rx_time = sys_cpu_to_le16(dle->max_rx_time);
 	p->max_tx_time = sys_cpu_to_le16(dle->max_tx_time);
+
+	/* PHY_S is only included for the LE HDT PHY data length set, the PDU without
+	 * PHY_S applies to the GFSK PHYs.
+	 */
+	if (phy_s != PDU_LENGTH_PHY_S_GFSK) {
+		struct pdu_data_llctrl_length_req_rsp_v2 *p_v2 = (void *)p;
+
+		pdu->len = sizeof(struct pdu_data_llctrl_length_req_rsp_v2) + 1U;
+		p_v2->phy_s = phy_s;
+	}
 }
 
-void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
+static struct data_pdu_length *dle_local_get(struct ll_conn *conn, const uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return &conn->lll.dle_hdt.local;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return &conn->lll.dle.local;
+}
+
+void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_REQ,
-		&conn->lll.dle.local);
+		dle_local_get(conn, phy_s), phy_s);
 }
 
-void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_RSP,
-		&conn->lll.dle.local);
+		dle_local_get(conn, phy_s), phy_s);
 }
 
-void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
+	const struct data_pdu_length *eff = &conn->lll.dle.eff;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		eff = &conn->lll.dle_hdt.eff;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_RSP,
-		&conn->lll.dle.eff);
+		eff, phy_s);
 }
 
 static bool dle_remote_valid(const struct data_pdu_length *remote)
@@ -724,8 +754,20 @@ static bool dle_remote_valid(const struct data_pdu_length *remote)
 
 	return true;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static bool dle_hdt_remote_valid(const struct data_pdu_length *remote)
+{
+	return IN_RANGE(remote->max_rx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) &&
+	       IN_RANGE(remote->max_tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) &&
+	       IN_RANGE(remote->max_rx_time, PDU_HDT_DLE_TIME_MIN, PDU_HDT_DLE_TIME_MAX) &&
+	       IN_RANGE(remote->max_tx_time, PDU_HDT_DLE_TIME_MIN, PDU_HDT_DLE_TIME_MAX);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void decode_length_req_rsp_common(struct ll_conn *conn,
-					 struct pdu_data_llctrl_length_req_rsp_common *p)
+					 struct pdu_data_llctrl_length_req_rsp_common *p,
+					 const uint8_t phy_s)
 {
 	struct data_pdu_length remote;
 
@@ -734,6 +776,16 @@ static void decode_length_req_rsp_common(struct ll_conn *conn,
 	remote.max_rx_time = sys_le16_to_cpu(p->max_rx_time);
 	remote.max_tx_time = sys_le16_to_cpu(p->max_tx_time);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		if (dle_hdt_remote_valid(&remote)) {
+			conn->lll.dle_hdt.remote = remote;
+		}
+
+		return;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!dle_remote_valid(&remote)) {
 		return;
 	}
@@ -741,16 +793,34 @@ static void decode_length_req_rsp_common(struct ll_conn *conn,
 	conn->lll.dle.remote = remote;
 }
 
-void llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
+uint8_t llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
 {
+	uint8_t phy_s = PDU_LENGTH_PHY_S_GFSK;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* PHY_S is present in LL_LENGTH_REQ [v2], values other than LE HDT PHY are
+	 * either GFSK or reserved, use the GFSK data length set for these.
+	 */
+	if ((pdu->len >= (sizeof(struct pdu_data_llctrl_length_req_rsp_v2) + 1U)) &&
+	    (((struct pdu_data_llctrl_length_req_rsp_v2 *)&pdu->llctrl.length_req)->phy_s ==
+	     PDU_LENGTH_PHY_S_HDT)) {
+		phy_s = PDU_LENGTH_PHY_S_HDT;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	decode_length_req_rsp_common(conn,
-		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req);
+		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req, phy_s);
+
+	return phy_s;
 }
 
-void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
+	/* PHY_S in the LL_LENGTH_RSP is ignored, the response applies to the data length
+	 * set of the request.
+	 */
 	decode_length_req_rsp_common(conn,
-		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp);
+		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp, phy_s);
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 

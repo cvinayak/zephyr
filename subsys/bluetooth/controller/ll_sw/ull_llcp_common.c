@@ -250,7 +250,7 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		llcp_pdu_encode_length_req(conn, pdu);
+		llcp_pdu_encode_length_req(conn, pdu, ctx->data.dle.phy_s);
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_LENGTH_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
@@ -343,10 +343,34 @@ static void lp_comm_ntf_version_ind(struct ll_conn *conn, struct proc_ctx *ctx,
 }
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+static bool lp_comm_dle_peer_supported(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (ctx->data.dle.phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return feature_peer_hdt(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return true;
+}
+
+static bool lp_comm_dle_remote_pending(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	struct proc_ctx *ctx_remote;
+
+	/* A remote procedure for the same data length set will respond with the local
+	 * values, the local procedure can piggy-back on its response.
+	 */
+	ctx_remote = llcp_rr_peek(conn);
+
+	return (ctx_remote != NULL) && (ctx_remote->proc == PROC_DATA_LENGTH_UPDATE) &&
+	       (ctx_remote->data.dle.phy_s == ctx->data.dle.phy_s);
+}
+
 static void lp_comm_ntf_length_change(struct ll_conn *conn, struct proc_ctx *ctx,
 				      struct pdu_data *pdu)
 {
-	llcp_ntf_encode_length_change(conn, pdu);
+	llcp_ntf_encode_length_change(conn, pdu, ctx->data.dle.phy_s);
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
@@ -637,13 +661,24 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 	case PROC_DATA_LENGTH_UPDATE:
 		if (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_LENGTH_RSP) {
 			/* Apply changes in data lengths/times */
-			uint8_t dle_changed = ull_dle_update_eff(conn);
+			uint8_t dle_changed = ull_dle_update_eff_phy_s(conn, ctx->data.dle.phy_s);
 
 			if (dle_changed) {
 				lp_comm_ntf(conn, ctx);
 			}
 			llcp_lr_complete(conn);
 			ctx->state = LP_COMMON_STATE_IDLE;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		} else if ((ctx->data.dle.phy_s == PDU_LENGTH_PHY_S_HDT) &&
+			   ((ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP) ||
+			    (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_REJECT_IND) ||
+			    (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND))) {
+			/* Peer does not accept the LE HDT PHY data length set, keep the
+			 * refConnDflt remote values.
+			 */
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		} else if (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP) {
 			/* Peer does not accept DLU, so disable on current connection */
 			feature_unmask_features(conn, LL_FEAT_BIT_DLE);
@@ -868,7 +903,8 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		if (feature_dle(conn) && !ull_cp_remote_dle_pending(conn)) {
+		if (feature_dle(conn) && lp_comm_dle_peer_supported(conn, ctx) &&
+		    !lp_comm_dle_remote_pending(conn, ctx)) {
 			if (llcp_lr_ispaused(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
 				ctx->state = LP_COMMON_STATE_WAIT_TX;
 			} else {
@@ -1072,7 +1108,7 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		break;
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PDU_DATA_LLCTRL_TYPE_LENGTH_RSP:
-		llcp_pdu_decode_length_rsp(conn, pdu);
+		llcp_pdu_decode_length_rsp(conn, pdu, ctx->data.dle.phy_s);
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 #if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
@@ -1273,14 +1309,14 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PDU_DATA_LLCTRL_TYPE_LENGTH_REQ:
-		llcp_pdu_decode_length_req(conn, pdu);
+		ctx->data.dle.phy_s = llcp_pdu_decode_length_req(conn, pdu);
 		/* On reception of REQ mark RSP open for local piggy-back
 		 * Pause data tx, to ensure we can later (on RSP tx ack) update TX DLE without
 		 * conflicting with out-going LL Data PDUs
 		 * See BT Core 5.2 Vol6: B-4.5.10 & B-5.1.9
 		 */
 		llcp_tx_pause_data(conn, LLCP_TX_QUEUE_PAUSE_DATA_DATA_LENGTH);
-		ctx->data.dle.ntf_dle = ull_dle_update_eff_rx(conn);
+		ctx->data.dle.ntf_dle = ull_dle_update_eff_rx_phy_s(conn, ctx->data.dle.phy_s);
 
 		/* Mark RX pdu to be removed from RX queue, but NOT be released */
 		llcp_rx_node_retain(ctx);
@@ -1369,7 +1405,7 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		break;
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		llcp_pdu_encode_length_rsp(conn, pdu);
+		llcp_pdu_encode_length_rsp(conn, pdu, ctx->data.dle.phy_s);
 		ctx->node_ref.tx_ack = tx;
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
@@ -1491,7 +1527,7 @@ static void rp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx, bool generat
 		switch (ctx->proc) {
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 		case PROC_DATA_LENGTH_UPDATE:
-			llcp_ntf_encode_length_change(conn, pdu);
+			llcp_ntf_encode_length_change(conn, pdu, ctx->data.dle.phy_s);
 			break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 #if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
@@ -1708,7 +1744,9 @@ static void rp_comm_st_wait_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, u
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 		case PROC_DATA_LENGTH_UPDATE: {
 			/* Apply changes in data lengths/times */
-			uint8_t dle_changed = ull_dle_update_eff_tx(conn);
+			uint8_t dle_changed;
+
+			dle_changed = ull_dle_update_eff_tx_phy_s(conn, ctx->data.dle.phy_s);
 
 			dle_changed |= ctx->data.dle.ntf_dle;
 			llcp_tx_resume_data(conn, LLCP_TX_QUEUE_PAUSE_DATA_DATA_LENGTH);

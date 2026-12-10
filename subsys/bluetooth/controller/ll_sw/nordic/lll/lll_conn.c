@@ -1304,6 +1304,12 @@ static uint16_t max_rx_octets_get(struct lll_conn *lll)
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	max_rx_octets = lll->dle.eff.max_rx_octets;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->phy_rx == PHY_HDT) {
+		max_rx_octets = lll->dle_hdt.eff.max_rx_octets;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #else /* !CONFIG_BT_CTLR_DATA_LENGTH */
 	ARG_UNUSED(lll);
 	max_rx_octets = PDU_DC_PAYLOAD_SIZE_MIN;

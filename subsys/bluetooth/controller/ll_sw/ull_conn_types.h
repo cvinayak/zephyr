@@ -137,7 +137,9 @@ struct llcp_struct {
 		uint16_t max_acl_rx_octets;
 		uint8_t window_sizes;
 		/* HDT Configuration Exchange is complete */
-		uint8_t valid;
+		uint8_t valid:1;
+		/* LE HDT PHY Data Length Update procedure is queued */
+		uint8_t dle_queued:1;
 	} hdt_cfg;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

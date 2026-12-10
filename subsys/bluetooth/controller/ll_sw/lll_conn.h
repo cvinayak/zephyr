@@ -207,6 +207,15 @@ struct lll_conn {
 		uint16_t default_tx_octets;
 		uint8_t update;
 	} dle;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE HDT PHY data length set, Core v7.0 Vol 6, Part B, 4.5.10 */
+	struct {
+		struct data_pdu_length local;
+		struct data_pdu_length remote;
+		struct data_pdu_length eff;
+	} dle_hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)

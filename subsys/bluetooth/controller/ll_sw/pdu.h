@@ -264,6 +264,10 @@
 				PDU_HDT_CRC_SIZE)
 /* Radio packet length field is 8-bit, limiting the emulated payload */
 #define PDU_HDT_EMU_PAYLOAD_SIZE_MAX (UINT8_MAX - PDU_HDT_OVERHEAD_SIZE)
+/* Emulated packet time: LE 2M PHY preamble (2), access address (4),
+ * header (2) and CRC (3) octets plus the LE HDT PHY overhead, 4 us per octet.
+ */
+#define PDU_HDT_EMU_MAX_US(octets) (((octets) + 11U + PDU_HDT_OVERHEAD_SIZE) << 2)
 #define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? PHY_2M : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)
@@ -803,6 +807,24 @@ struct pdu_data_llctrl_fsu_rsp {
 	uint8_t phys;
 	uint16_t spacing_type;
 } __packed;
+
+/* LL_LENGTH_REQ and LL_LENGTH_RSP [v2], Core v7.0 Vol 6, Part B, 2.4.2.21 */
+struct pdu_data_llctrl_length_req_rsp_v2 {
+	struct pdu_data_llctrl_length_req_rsp_common common;
+	uint8_t phy_s;
+} __packed;
+
+#define PDU_LENGTH_PHY_S_GFSK 0x00U
+#define PDU_LENGTH_PHY_S_HDT  0x01U
+
+/* LE HDT PHY data length ranges, Core v7.0 Vol 6, Part B, 4.5.10 */
+#define PDU_HDT_DLE_OCTETS_MIN 27U
+#define PDU_HDT_DLE_OCTETS_MAX 8175U
+#define PDU_HDT_DLE_TIME_MIN   265U
+#define PDU_HDT_DLE_TIME_MAX   3357U
+/* refConnDflt for the LE HDT PHY */
+#define PDU_HDT_DLE_OCTETS_DFLT 256U
+#define PDU_HDT_DLE_TIME_DFLT   1178U
 
 struct pdu_data_llctrl_phy_req {
 	uint8_t tx_phys;

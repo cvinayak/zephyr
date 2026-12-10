@@ -114,6 +114,11 @@ uint8_t ull_dle_update_eff_tx(struct ll_conn *conn);
 uint8_t ull_dle_update_eff_rx(struct ll_conn *conn);
 
 void ull_dle_local_tx_update(struct ll_conn *conn, uint16_t tx_octets, uint16_t tx_time);
+uint8_t ull_dle_update_eff_phy_s(struct ll_conn *conn, uint8_t phy_s);
+uint8_t ull_dle_update_eff_tx_phy_s(struct ll_conn *conn, uint8_t phy_s);
+uint8_t ull_dle_update_eff_rx_phy_s(struct ll_conn *conn, uint8_t phy_s);
+void ull_dle_hdt_local_tx_update(struct ll_conn *conn, uint16_t tx_octets, uint16_t tx_time);
+bool ull_dle_hdt_update_required(struct ll_conn *conn);
 
 /* Set the frame spaces of all PHYs to ifs_us */
 void ull_fsu_init(struct ll_conn *conn, uint16_t ifs_us);
