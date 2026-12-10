@@ -35,6 +35,7 @@
 /* Control Header field bit positions, transmitted least significant bit first */
 #define HDT_CH_HPA_A_MASK      BIT_MASK(16U)
 #define HDT_CH_NESN_POS        16U
+#define HDT_CH_PFI_POS         19U
 #define HDT_CH_RI_POS          20U
 #define HDT_CH_RI_MASK         BIT_MASK(3U)
 #define HDT_CH_PDU_CTRL_POS    24U
@@ -42,11 +43,10 @@
 #define HDT_CH_HEC_C_POS       33U
 #define HDT_CH_HEC_C_MASK      BIT_MASK(24U)
 
-#define HDT_RI_SHORT           0U
-#define HDT_RI_2M              1U
-
-/* PDU Control field MD/CIE bit in the short format */
+/* PDU Control field MD/CIE and SNR fields in the short format */
 #define HDT_PDU_CTRL_MD_CIE    BIT(0)
+#define HDT_PDU_CTRL_SNR_POS   4U
+#define HDT_PDU_CTRL_SNR_MASK  BIT_MASK(5U)
 
 /* Initial Portion fields for ACL and CIS packets in packet format 0 */
 #define HDT_INIT_XHP           BIT(0)
@@ -54,6 +54,28 @@
 #define HDT_INIT_MD_CIE_POS    2U
 #define HDT_INIT_SN_POS        3U
 #define HDT_INIT_LLID_POS      6U
+
+/* PDU Header Zone maximum length, excluding HEC-P */
+#define HDT_HZ_LEN_MAX         63U
+
+/* Extended Header flag bits octet Additional Flags Follow bit, and the
+ * feature numbers of the extended header features for packets sent on an ACL
+ * and on a CIS, Core v7.0 Vol 6, Part B, Tables 2.56 and 2.57.
+ */
+#define HDT_XH_AFF             BIT(0)
+#define HDT_XH_FEAT_LEN        1U
+#define HDT_XH_FEAT_LQ         2U
+#define HDT_XH_FEAT_CIS_NPI    3U
+#define HDT_XH_FEAT_ACL_STOP   4U
+#define HDT_XH_FEAT_ACL_NPI    5U
+#define HDT_XH_FEAT_LEN_SIZE   1U
+#define HDT_XH_FEAT_LQ_SIZE    2U
+#define HDT_XH_FEAT_PER_OCTET  7U
+#define HDT_XH_FLAGS_OCTETS_MAX 4U
+
+/* Link Quality feature data SNR and Preferred rate fields */
+#define HDT_LQ_SNR_MASK        BIT_MASK(5U)
+#define HDT_LQ_RATE_POS        5U
 
 /* Reflected polynomial x^24 + x^10 + x^9 + x^6 + x^4 + x^3 + x + 1 */
 #define HDT_HEC_C_POLY_REFLECTED 0xDA6000U
@@ -115,6 +137,92 @@ static uint32_t hdt_crc32_calc(const uint8_t *crc_init, const uint8_t *data, siz
 	return ~crc32_ieee_update(~state, data, len);
 }
 
+static uint8_t hdt_xh_feat_size(bool is_cis, uint8_t feat)
+{
+	/* Feature data size, or UINT8_MAX for feature numbers not listed */
+	switch (feat) {
+	case HDT_XH_FEAT_LEN:
+		return HDT_XH_FEAT_LEN_SIZE;
+	case HDT_XH_FEAT_LQ:
+		return HDT_XH_FEAT_LQ_SIZE;
+	case HDT_XH_FEAT_CIS_NPI:
+		return is_cis ? 0U : UINT8_MAX;
+	case HDT_XH_FEAT_ACL_STOP:
+	case HDT_XH_FEAT_ACL_NPI:
+		return is_cis ? UINT8_MAX : 0U;
+	default:
+		return UINT8_MAX;
+	}
+}
+
+static uint8_t hdt_hz_build(uint8_t *hz, const struct lll_hdt_hdr *hdr)
+{
+	uint8_t *ptr = &hz[PDU_HDT_INIT_SIZE];
+	uint8_t init;
+
+	init = (hdr->md_cie << HDT_INIT_MD_CIE_POS) | (hdr->sn << HDT_INIT_SN_POS) |
+	       (hdr->ll_id << HDT_INIT_LLID_POS);
+
+	/* Rx Portion */
+	if (hdr->has_rx != 0U) {
+		init |= HDT_INIT_RXPP;
+
+		*ptr++ = hdr->rx_map;
+		for (uint8_t k = 0U; k < LLL_HDT_WIN_MAX; k++) {
+			const uint8_t rx_ack = LLL_HDT_RXACK_GET(hdr->rx_map, k);
+
+			if (rx_ack == LLL_HDT_RXACK_BITMAP8) {
+				*ptr++ = (uint8_t)hdr->rx_bitmap[k];
+			} else if (rx_ack == LLL_HDT_RXACK_BITMAP16) {
+				sys_put_le16(hdr->rx_bitmap[k], ptr);
+				ptr += sizeof(uint16_t);
+			}
+		}
+	}
+
+	/* Extended Header, the feature data length feature is included in all
+	 * packet format 0 packets that contain an Extended Header.
+	 */
+	if ((hdr->npi != 0U) || (hdr->stop != 0U) || (hdr->has_lq != 0U)) {
+		uint8_t *len_ptr;
+		uint8_t flags;
+
+		init |= HDT_INIT_XHP;
+
+		flags = BIT(HDT_XH_FEAT_LEN);
+		if (hdr->has_lq != 0U) {
+			flags |= BIT(HDT_XH_FEAT_LQ);
+		}
+		if (hdr->is_cis != 0U) {
+			if (hdr->npi != 0U) {
+				flags |= BIT(HDT_XH_FEAT_CIS_NPI);
+			}
+		} else {
+			if (hdr->stop != 0U) {
+				flags |= BIT(HDT_XH_FEAT_ACL_STOP);
+			}
+			if (hdr->npi != 0U) {
+				flags |= BIT(HDT_XH_FEAT_ACL_NPI);
+			}
+		}
+
+		*ptr++ = flags;
+		len_ptr = ptr++;
+		*len_ptr = HDT_XH_FEAT_LEN_SIZE;
+
+		if (hdr->has_lq != 0U) {
+			*ptr++ = (uint8_t)hdr->lq.rssi;
+			*ptr++ = (hdr->lq.snr & HDT_LQ_SNR_MASK) |
+				 (hdr->lq.rate << HDT_LQ_RATE_POS);
+			*len_ptr += HDT_XH_FEAT_LQ_SIZE;
+		}
+	}
+
+	hz[0] = init;
+
+	return ptr - hz;
+}
+
 uint8_t *lll_hdt_tx_pkt_get(void)
 {
 	return hdt_tx_pkt;
@@ -136,39 +244,49 @@ void lll_hdt_tx_pkt_build(const uint8_t *hpa, const uint8_t *crc_init,
 	uint64_t ch;
 
 	ch = sys_get_le16(&hpa[3]);
-	ch |= (uint64_t)(hdr->nesn & LLL_HDT_SN_MASK) << HDT_CH_NESN_POS;
+	ch |= (uint64_t)hdr->nesn << HDT_CH_NESN_POS;
 
 	if (hdr->is_short != 0U) {
 		/* Short format, no PDU Header Zone or Payload Zone */
-		ch |= (uint64_t)HDT_RI_SHORT << HDT_CH_RI_POS;
+		uint16_t pdu_ctrl;
+
+		pdu_ctrl = (uint16_t)hdr->snr << HDT_PDU_CTRL_SNR_POS;
 		if (hdr->md_cie != 0U) {
-			ch |= (uint64_t)HDT_PDU_CTRL_MD_CIE << HDT_CH_PDU_CTRL_POS;
+			pdu_ctrl |= HDT_PDU_CTRL_MD_CIE;
 		}
+
+		ch |= (uint64_t)LLL_HDT_RI_SHORT << HDT_CH_RI_POS;
+		ch |= (uint64_t)pdu_ctrl << HDT_CH_PDU_CTRL_POS;
 
 		len = PDU_HDT_CTRL_HDR_SIZE;
 	} else {
-		uint8_t *init_ptr = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
+		uint8_t *hz = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
 		uint16_t hz_pz_len;
+		uint8_t hz_len;
+		uint16_t len_pz;
 		uint32_t crc;
+		uint8_t ri;
 
-		LL_ASSERT_DBG(hdr->len <= PDU_HDT_EMU_PAYLOAD_SIZE_MAX);
+		hz_len = hdt_hz_build(hz, hdr);
 
 		/* Packet format 0, PDU Control is the length of the PDU Header
-		 * Zone and Payload Zone.
+		 * Zone and Payload Zone. Null PDU has an empty Payload Zone.
 		 */
-		hz_pz_len = PDU_HDT_INIT_SIZE + hdr->len;
-		ch |= (uint64_t)HDT_RI_2M << HDT_CH_RI_POS;
+		len_pz = (hdr->npi != 0U) ? 0U : hdr->len;
+		hz_pz_len = hz_len + len_pz;
+		LL_ASSERT_DBG((PDU_HDT_CTRL_HDR_SIZE + hz_pz_len + PDU_HDT_CRC_SIZE) <=
+			      UINT8_MAX);
+
+		ri = (hdr->ri != LLL_HDT_RI_SHORT) ? hdr->ri : LLL_HDT_RI_2M;
+		ch |= (uint64_t)ri << HDT_CH_RI_POS;
 		ch |= (uint64_t)hz_pz_len << HDT_CH_PDU_CTRL_POS;
 
-		init_ptr[0] = (hdr->md_cie << HDT_INIT_MD_CIE_POS) |
-			      ((hdr->sn & LLL_HDT_SN_MASK) << HDT_INIT_SN_POS) |
-			      (hdr->ll_id << HDT_INIT_LLID_POS);
-		(void)memcpy(&init_ptr[PDU_HDT_INIT_SIZE], payload, hdr->len);
+		(void)memcpy(&hz[hz_len], payload, len_pz);
 
-		crc = hdt_crc32_calc(crc_init, init_ptr, hz_pz_len);
-		sys_put_le32(crc, &init_ptr[hz_pz_len]);
+		crc = hdt_crc32_calc(crc_init, hz, hz_pz_len);
+		sys_put_le32(crc, &hz[hz_pz_len]);
 
-		len = PDU_HDT_OVERHEAD_SIZE + hdr->len;
+		len = PDU_HDT_CTRL_HDR_SIZE + hz_pz_len + PDU_HDT_CRC_SIZE;
 	}
 
 	ch |= (uint64_t)hdt_hec_c_calc(ch, hpa) << HDT_CH_HEC_C_POS;
@@ -179,13 +297,155 @@ void lll_hdt_tx_pkt_build(const uint8_t *hpa, const uint8_t *crc_init,
 	hdt_tx_pkt[2] = 0U;
 }
 
-bool lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
-			  uint16_t len_max, struct lll_hdt_hdr *hdr,
-			  uint8_t *payload)
+static enum lll_hdt_rx_result hdt_rx_portion_parse(const uint8_t **ptr, const uint8_t *end,
+						   struct lll_hdt_hdr *hdr)
+{
+	const uint8_t *p = *ptr;
+
+	if (p >= end) {
+		return LLL_HDT_RX_INVALID;
+	}
+
+	hdr->rx_map = *p++;
+
+	for (uint8_t k = 0U; k < LLL_HDT_WIN_MAX; k++) {
+		const uint8_t rx_ack = LLL_HDT_RXACK_GET(hdr->rx_map, k);
+
+		if (rx_ack == LLL_HDT_RXACK_BITMAP8) {
+			if (p >= end) {
+				return LLL_HDT_RX_INVALID;
+			}
+
+			/* Omitted bits 8 to 15 are treated as being set */
+			hdr->rx_bitmap[k] = 0xFF00U | *p++;
+		} else if (rx_ack == LLL_HDT_RXACK_BITMAP16) {
+			if ((p + sizeof(uint16_t)) > end) {
+				return LLL_HDT_RX_INVALID;
+			}
+
+			hdr->rx_bitmap[k] = sys_get_le16(p);
+			p += sizeof(uint16_t);
+		} else {
+			hdr->rx_bitmap[k] = (rx_ack == LLL_HDT_RXACK_ACK) ? UINT16_MAX : 0U;
+		}
+	}
+
+	/* RxAck P+0 shall not be 0b01, and RxBitmap P+0 shall not have all
+	 * bits set, NESN is increased instead.
+	 */
+	if ((LLL_HDT_RXACK_GET(hdr->rx_map, 0U) != LLL_HDT_RXACK_NONE) &&
+	    (hdr->rx_bitmap[0] == UINT16_MAX)) {
+		return LLL_HDT_RX_FMT_ERR;
+	}
+
+	*ptr = p;
+
+	return LLL_HDT_RX_VALID;
+}
+
+static enum lll_hdt_rx_result hdt_xh_parse(const uint8_t **ptr, const uint8_t *end,
+					   struct lll_hdt_hdr *hdr)
+{
+	const uint8_t *p = *ptr;
+	const uint8_t *data;
+	uint8_t octets = 0U;
+	uint32_t flags = 0U;
+	uint8_t feat_max;
+	uint8_t xh_len;
+	uint8_t flag;
+
+	/* Flag bits octets */
+	do {
+		if ((p >= end) || (octets >= HDT_XH_FLAGS_OCTETS_MAX)) {
+			return LLL_HDT_RX_INVALID;
+		}
+
+		flag = *p++;
+		flags |= (uint32_t)(flag & ~HDT_XH_AFF) << (octets * HDT_XH_FEAT_PER_OCTET);
+		octets++;
+	} while ((flag & HDT_XH_AFF) != 0U);
+
+	feat_max = octets * HDT_XH_FEAT_PER_OCTET;
+	data = p;
+	xh_len = 0U;
+
+	/* Feature data, in numerical order of feature number */
+	for (uint8_t feat = 1U; feat <= feat_max; feat++) {
+		uint8_t size;
+
+		if ((flags & BIT(feat)) == 0U) {
+			continue;
+		}
+
+		size = hdt_xh_feat_size(hdr->is_cis != 0U, feat);
+		if (size == UINT8_MAX) {
+			/* Feature number not listed, ignore it and all higher
+			 * numbered ones if the feature data length is known,
+			 * otherwise the end of the Extended Header is unknown.
+			 */
+			if ((flags & BIT(HDT_XH_FEAT_LEN)) == 0U) {
+				return LLL_HDT_RX_FMT_ERR;
+			}
+
+			break;
+		}
+
+		if ((p + size) > end) {
+			return LLL_HDT_RX_INVALID;
+		}
+
+		switch (feat) {
+		case HDT_XH_FEAT_LEN:
+			xh_len = p[0];
+			break;
+		case HDT_XH_FEAT_LQ:
+			hdr->has_lq = 1U;
+			hdr->lq.rssi = (int8_t)p[0];
+			hdr->lq.snr = p[1] & HDT_LQ_SNR_MASK;
+			hdr->lq.rate = p[1] >> HDT_LQ_RATE_POS;
+			break;
+		case HDT_XH_FEAT_CIS_NPI:
+			hdr->npi = 1U;
+			break;
+		case HDT_XH_FEAT_ACL_STOP:
+			hdr->stop = 1U;
+			break;
+		case HDT_XH_FEAT_ACL_NPI:
+			hdr->npi = 1U;
+			break;
+		default:
+			break;
+		}
+
+		p += size;
+	}
+
+	/* Feature data length covers all feature data octets, including any
+	 * ignored features.
+	 */
+	if ((flags & BIT(HDT_XH_FEAT_LEN)) != 0U) {
+		if (((data + xh_len) > end) || ((data + xh_len) < p)) {
+			return LLL_HDT_RX_INVALID;
+		}
+
+		p = data + xh_len;
+	}
+
+	*ptr = p;
+
+	return LLL_HDT_RX_VALID;
+}
+
+enum lll_hdt_rx_result lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
+					    uint16_t len_max, bool is_cis,
+					    struct lll_hdt_hdr *hdr, uint8_t *payload)
 {
 	const uint8_t *ch_ptr = &hdt_rx_pkt[LLL_HDT_PKT_RADIO_HDR_SIZE];
 	const uint8_t len = hdt_rx_pkt[1];
-	const uint8_t *init_ptr;
+	enum lll_hdt_rx_result result;
+	const uint8_t *hz;
+	const uint8_t *end;
+	const uint8_t *ptr;
 	uint16_t pdu_ctrl;
 	uint32_t hec_c;
 	uint8_t init;
@@ -194,67 +454,141 @@ bool lll_hdt_rx_pkt_parse(const uint8_t *hpa, const uint8_t *crc_init,
 	uint8_t ri;
 
 	if (len < PDU_HDT_CTRL_HDR_SIZE) {
-		return false;
+		return LLL_HDT_RX_INVALID;
 	}
 
 	ch = sys_get_le64(ch_ptr);
 
 	/* Check HPA-A and HEC-C */
 	if ((ch & HDT_CH_HPA_A_MASK) != sys_get_le16(&hpa[3])) {
-		return false;
+		return LLL_HDT_RX_INVALID;
 	}
 
 	hec_c = (uint32_t)(ch >> HDT_CH_HEC_C_POS) & HDT_CH_HEC_C_MASK;
 	if (hec_c != hdt_hec_c_calc(ch, hpa)) {
-		return false;
+		return LLL_HDT_RX_INVALID;
 	}
 
+	(void)memset(hdr, 0U, sizeof(*hdr));
+	hdr->is_cis = is_cis ? 1U : 0U;
 	hdr->nesn = (ch >> HDT_CH_NESN_POS) & LLL_HDT_SN_MASK;
 	ri = (ch >> HDT_CH_RI_POS) & HDT_CH_RI_MASK;
 	pdu_ctrl = (ch >> HDT_CH_PDU_CTRL_POS) & HDT_CH_PDU_CTRL_MASK;
 
-	if (ri == HDT_RI_SHORT) {
+	if (ri == LLL_HDT_RI_SHORT) {
 		/* Short format is always valid when received */
 		hdr->is_short = 1U;
 		hdr->md_cie = ((pdu_ctrl & HDT_PDU_CTRL_MD_CIE) != 0U) ? 1U : 0U;
-		hdr->sn = 0U;
-		hdr->ll_id = 0U;
-		hdr->len = 0U;
+		hdr->snr = (pdu_ctrl >> HDT_PDU_CTRL_SNR_POS) & HDT_PDU_CTRL_SNR_MASK;
 
-		return true;
+		return LLL_HDT_RX_VALID;
 	}
 
-	/* Only packet format 0 with an Initial Portion is supported */
-	if ((ri != HDT_RI_2M) || (pdu_ctrl < PDU_HDT_INIT_SIZE) ||
+	/* Packet format 1 is not supported */
+	if (((ch >> HDT_CH_PFI_POS) & 1U) != 0U) {
+		return LLL_HDT_RX_FMT_ERR;
+	}
+
+	/* Rate Indicator values reserved for future use */
+	if (ri > LLL_HDT_RI_7_5M) {
+		return LLL_HDT_RX_INVALID;
+	}
+
+	if ((pdu_ctrl < PDU_HDT_INIT_SIZE) ||
 	    (len != (PDU_HDT_CTRL_HDR_SIZE + pdu_ctrl + PDU_HDT_CRC_SIZE))) {
-		return false;
+		return LLL_HDT_RX_INVALID;
 	}
 
-	init_ptr = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
-	crc = hdt_crc32_calc(crc_init, init_ptr, pdu_ctrl);
-	if (crc != sys_get_le32(&init_ptr[pdu_ctrl])) {
-		return false;
+	hz = &ch_ptr[PDU_HDT_CTRL_HDR_SIZE];
+	crc = hdt_crc32_calc(crc_init, hz, pdu_ctrl);
+	if (crc != sys_get_le32(&hz[pdu_ctrl])) {
+		return LLL_HDT_RX_INVALID;
 	}
 
-	/* Rx Portion, Tx Portion and Extended Header not supported */
-	init = init_ptr[0];
-	if ((init & (HDT_INIT_XHP | HDT_INIT_RXPP)) != 0U) {
-		return false;
-	}
+	hdr->ri = ri;
 
-	/* Discard payload exceeding the receive buffer */
-	if ((pdu_ctrl - PDU_HDT_INIT_SIZE) > len_max) {
-		return false;
-	}
-
-	hdr->is_short = 0U;
+	init = hz[0];
 	hdr->sn = (init >> HDT_INIT_SN_POS) & LLL_HDT_SN_MASK;
 	hdr->ll_id = init >> HDT_INIT_LLID_POS;
 	hdr->md_cie = (init >> HDT_INIT_MD_CIE_POS) & 1U;
-	hdr->len = pdu_ctrl - PDU_HDT_INIT_SIZE;
-	(void)memcpy(payload, &init_ptr[PDU_HDT_INIT_SIZE], hdr->len);
 
-	return true;
+	ptr = &hz[PDU_HDT_INIT_SIZE];
+	end = &hz[MIN(pdu_ctrl, HDT_HZ_LEN_MAX)];
+
+	if ((init & HDT_INIT_RXPP) != 0U) {
+		hdr->has_rx = 1U;
+
+		result = hdt_rx_portion_parse(&ptr, end, hdr);
+		if (result != LLL_HDT_RX_VALID) {
+			return result;
+		}
+	}
+
+	if ((init & HDT_INIT_XHP) != 0U) {
+		result = hdt_xh_parse(&ptr, end, hdr);
+		if (result != LLL_HDT_RX_VALID) {
+			return result;
+		}
+	}
+
+	/* Payload Zone */
+	hdr->len = pdu_ctrl - (ptr - hz);
+
+	/* NPI is only used with an empty Payload Zone */
+	if ((hdr->npi != 0U) && (hdr->len != 0U)) {
+		return LLL_HDT_RX_INVALID;
+	}
+
+	/* Discard payload exceeding the receive buffer */
+	if (hdr->len > len_max) {
+		return LLL_HDT_RX_INVALID;
+	}
+
+	(void)memcpy(payload, ptr, hdr->len);
+
+	return LLL_HDT_RX_VALID;
+}
+
+enum lll_hdt_rx_result lll_hdt_rx_ack_get(const struct lll_hdt_hdr *hdr, uint8_t win,
+					  uint8_t cpn, uint8_t sent, uint8_t *ack_cnt,
+					  uint8_t *ack_mask)
+{
+	uint8_t cnt;
+	uint8_t mask;
+
+	/* Peer's ExpectedPayloadNumber derived from NESN shall be between
+	 * CurrentPayloadNumber and CurrentPayloadNumber + PayloadWindowSize,
+	 * and not beyond the first payload not yet sent.
+	 */
+	cnt = (hdr->nesn - cpn) & LLL_HDT_SN_MASK;
+	if ((cnt > win) || ((sent & BIT_MASK(cnt)) != BIT_MASK(cnt))) {
+		return LLL_HDT_RX_FMT_ERR;
+	}
+
+	mask = 0U;
+
+	if ((hdr->is_short == 0U) && (hdr->has_rx != 0U)) {
+		for (uint8_t k = 0U; k < LLL_HDT_WIN_MAX; k++) {
+			const uint8_t idx = cnt + k;
+
+			/* Payloads consist of a single block, block 0 */
+			if ((hdr->rx_bitmap[k] & BIT(0)) == 0U) {
+				continue;
+			}
+
+			/* Acknowledging a payload that is not sent */
+			if ((idx >= win) || ((sent & BIT(idx)) == 0U)) {
+				return LLL_HDT_RX_FMT_ERR;
+			}
+
+			mask |= BIT(idx);
+		}
+	}
+
+	*ack_cnt = cnt;
+	*ack_mask = mask;
+
+	return LLL_HDT_RX_VALID;
 }
 
 #if defined(CONFIG_BT_CTLR_CONN_ISO)
@@ -268,7 +602,10 @@ void lll_hdt_cis_tx_pkt_set(struct lll_conn_iso_stream *cis_lll, const uint8_t *
 		.ll_id = pdu_tx->ll_id,
 		.len = pdu_tx->len,
 		.md_cie = pdu_tx->cie,
+		.ri = LLL_HDT_RI_2M,
+		.snr = LLL_HDT_SNR_NONE,
 		.is_short = pdu_tx->npi,
+		.is_cis = 1U,
 	};
 
 	lll_hdt_tx_pkt_build(cis_lll->hdt.hpa, crc_init, &hdr, pdu_tx->payload);
@@ -291,17 +628,30 @@ void lll_hdt_cis_rx_pkt_set(struct lll_conn_iso_stream *cis_lll)
 	radio_pkt_rx_set(lll_hdt_rx_pkt_get());
 }
 
-bool lll_hdt_cis_rx_pkt_parse(struct lll_conn_iso_stream *cis_lll, const uint8_t *crc_init,
-			      struct pdu_cis *pdu_rx)
+enum lll_hdt_rx_result lll_hdt_cis_rx_pkt_parse(struct lll_conn_iso_stream *cis_lll,
+						const uint8_t *crc_init,
+						struct pdu_cis *pdu_rx)
 {
+	enum lll_hdt_rx_result result;
 	struct lll_hdt_hdr hdr;
+	bool is_null;
 	bool is_ack;
 	bool is_new;
 
-	if (!lll_hdt_rx_pkt_parse(cis_lll->hdt.hpa, crc_init, cis_lll->rx.max_pdu, &hdr,
-				  pdu_rx->payload)) {
-		return false;
+	result = lll_hdt_rx_pkt_parse(cis_lll->hdt.hpa, crc_init, cis_lll->rx.max_pdu, true,
+				      &hdr, pdu_rx->payload);
+	if (result != LLL_HDT_RX_VALID) {
+		return result;
 	}
+
+	/* Payload window size of 1 in packet format 0, the Rx Portion shall
+	 * not acknowledge any payload.
+	 */
+	if ((hdr.has_rx != 0U) && (hdr.rx_map != 0U)) {
+		return LLL_HDT_RX_FMT_ERR;
+	}
+
+	is_null = (hdr.is_short != 0U) || (hdr.npi != 0U);
 
 	/* Payload window size of 1, NESN acknowledges the current payload
 	 * when it equals CurrentPayloadNumber + 1, a payload is new when SN
@@ -317,11 +667,11 @@ bool lll_hdt_cis_rx_pkt_parse(struct lll_conn_iso_stream *cis_lll, const uint8_t
 	pdu_rx->sn = is_new ? cis_lll->nesn : (cis_lll->nesn ^ 1U);
 	pdu_rx->ll_id = hdr.ll_id;
 	pdu_rx->cie = hdr.md_cie;
-	pdu_rx->npi = hdr.is_short;
+	pdu_rx->npi = is_null ? 1U : 0U;
 	pdu_rx->rfu0 = 0U;
 	pdu_rx->rfu1 = 0U;
 	pdu_rx->len = hdr.len;
 
-	return true;
+	return LLL_HDT_RX_VALID;
 }
 #endif /* CONFIG_BT_CTLR_CONN_ISO */

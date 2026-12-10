@@ -506,6 +506,19 @@ void ull_conn_iso_done(struct node_rx_event_done *done)
 		LL_ASSERT_DBG(cis);
 
 		if (cis->lll.active && cis->lll.handle != LLL_HANDLE_INVALID) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			if (cis->lll.hdt.fmt_err != 0U) {
+				cis->lll.hdt.fmt_err = 0U;
+
+				/* Invalid Packet Format received, stop CIS and
+				 * defer cleanup to after teardown.
+				 */
+				ull_conn_iso_cis_stop(cis, NULL, BT_HCI_ERR_INVALID_PACKET_FORMAT);
+
+				continue;
+			}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 			/* CIS was setup and is now expected to be going */
 			if (done->extra.trx_performed_bitmask &
 			    (1U << LL_CIS_IDX_FROM_HANDLE(cis->lll.handle))) {

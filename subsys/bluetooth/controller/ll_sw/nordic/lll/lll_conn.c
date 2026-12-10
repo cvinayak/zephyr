@@ -61,7 +61,7 @@ static void isr_tx_deferred_set(void *param);
 static void empty_tx_init(void);
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-static bool hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
+static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
@@ -104,9 +104,8 @@ static uint8_t mic_state;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 /* Received NESN and SN fields, and whether short format was received */
-static uint8_t hdt_rx_nesn;
-static uint8_t hdt_rx_sn;
-static bool hdt_rx_short;
+static struct lll_hdt_hdr hdt_rx_hdr;
+static bool hdt_rx_fmt_err;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_FORCE_MD_COUNT) && \
@@ -457,9 +456,17 @@ void lll_conn_isr_rx(void *param)
 	pdu_data_rx = (void *)node_rx->pdu;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
+	hdt_rx_fmt_err = false;
 	if (crc_ok && (lll->phy_rx == PHY_HDT)) {
+		enum lll_hdt_rx_result result;
+
 		/* Check HPA-A, HEC-C and CRC-32, and convert to Data PDU */
-		crc_ok = hdt_rx_pkt_parse(lll, pdu_data_rx) ? 1U : 0U;
+		result = hdt_rx_pkt_parse(lll, pdu_data_rx);
+		if (result == LLL_HDT_RX_INVALID) {
+			crc_ok = 0U;
+		} else if (result == LLL_HDT_RX_FMT_ERR) {
+			hdt_rx_fmt_err = true;
+		}
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -1085,14 +1092,28 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if (phy == PHY_HDT) {
-		const struct lll_hdt_hdr hdr = {
+		const bool is_null = (lll->empty != 0U) || (lll->hdt.held != 0U);
+		/* Flow control STOP sent while no Rx buffer is available */
+		const bool stop = (ull_pdu_rx_alloc_peek(3) == NULL);
+		struct lll_hdt_hdr hdr = {
 			.nesn = lll->hdt.nesn,
 			.sn = lll->hdt.sn,
 			.ll_id = pdu_data_tx->ll_id,
 			.len = pdu_data_tx->len,
 			.md_cie = pdu_data_tx->md,
-			.is_short = (lll->empty != 0U) ? 1U : 0U,
+			.ri = LLL_HDT_RI_2M,
+			.snr = LLL_HDT_SNR_NONE,
+			.stop = stop ? 1U : 0U,
 		};
+
+		if (is_null) {
+			/* Null PDU uses the short format, or packet format 0
+			 * with NPI to include the Stop feature.
+			 */
+			hdr.is_short = stop ? 0U : 1U;
+			hdr.npi = 1U;
+			hdr.len = 0U;
+		}
 
 		lll_hdt_tx_pkt_build(lll->hdt.hpa, lll->crc_init, &hdr,
 				     pdu_data_tx->lldata);
@@ -1140,6 +1161,24 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 	memq_link_t *link;
 
 	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Flow control STOP, only payloads with LLID 0b11 are transmitted */
+	lll->hdt.held = 0U;
+	if (!lll->empty && link && (lll->phy_tx == PHY_HDT) && (lll->hdt.stop != 0U)) {
+		p = (void *)(tx->pdu + lll->packet_tx_head_offset);
+		if ((lll->packet_tx_head_offset != 0U) || (p->ll_id != PDU_DATA_LLID_CTRL)) {
+			lll->hdt.held = 1U;
+
+			p = (void *)radio_pkt_empty_get();
+			p->md = 1U;
+			*pdu_data_tx = p;
+
+			return;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (lll->empty || !link) {
 		lll->empty = 1U;
 
@@ -1153,6 +1192,13 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 		uint16_t max_tx_octets;
 
 		p = (void *)(tx->pdu + lll->packet_tx_head_offset);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Payload CurrentPayloadNumber transmitted, it can be
+		 * acknowledged by the peer.
+		 */
+		lll->hdt.sent = 1U;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (!lll->packet_tx_head_len) {
 			lll->packet_tx_head_len = p->len;
@@ -1348,11 +1394,29 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if (lll->phy_rx == PHY_HDT) {
+		uint8_t ack_mask;
+		uint8_t ack_cnt;
+
+		if (hdt_rx_fmt_err ||
+		    (lll_hdt_rx_ack_get(&hdt_rx_hdr, 1U, lll->hdt.sn, lll->hdt.sent, &ack_cnt,
+					&ack_mask) != LLL_HDT_RX_VALID)) {
+			/* Invalid Packet Format, close the event and
+			 * terminate the connection.
+			 */
+			lll->hdt.fmt_err = 1U;
+
+			return -EINVAL;
+		}
+
+		/* Flow control state, a short format packet sets GO */
+		lll->hdt.stop = hdt_rx_hdr.stop;
+
 		/* Payload window size of 1, NESN acknowledges the current
 		 * payload when it equals CurrentPayloadNumber + 1.
 		 */
-		is_ack = (hdt_rx_nesn == ((lll->hdt.sn + 1U) & LLL_HDT_SN_MASK));
-		is_new = !hdt_rx_short && (hdt_rx_sn == lll->hdt.nesn);
+		is_ack = (ack_cnt != 0U);
+		is_new = (hdt_rx_hdr.is_short == 0U) && (hdt_rx_hdr.npi == 0U) &&
+			 (hdt_rx_hdr.sn == lll->hdt.nesn);
 
 		/* Short format transmitted has no payload to be acknowledged */
 		if (!is_ack && (lll->empty != 0U)) {
@@ -1371,6 +1435,11 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 	{
 		is_ack = (pdu_data_rx->nesn != lll->sn);
 		is_new = (pdu_data_rx->sn == lll->nesn);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Flow control state is GO on a GFSK PHY */
+		lll->hdt.stop = 0U;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	}
 
 	/* Ack for tx-ed data */
@@ -1391,6 +1460,7 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 		lll->hdt.sn++;
+		lll->hdt.sent = 0U;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_PERIPHERAL)
@@ -1582,24 +1652,23 @@ static void empty_tx_init(void)
 }
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-static bool hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
+static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
 {
-	struct lll_hdt_hdr hdr;
+	struct lll_hdt_hdr *hdr = &hdt_rx_hdr;
+	enum lll_hdt_rx_result result;
 
-	if (!lll_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init,
-				  max_rx_octets_get(lll), &hdr, pdu->lldata)) {
-		return false;
+	result = lll_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init, max_rx_octets_get(lll),
+				      false, hdr, pdu->lldata);
+	if (result != LLL_HDT_RX_VALID) {
+		return result;
 	}
 
-	hdt_rx_nesn = hdr.nesn;
-	hdt_rx_sn = hdr.sn;
-	hdt_rx_short = (hdr.is_short != 0U);
+	pdu->ll_id = ((hdr->is_short != 0U) || (hdr->npi != 0U)) ?
+		     PDU_DATA_LLID_DATA_CONTINUE : hdr->ll_id;
+	pdu->md = hdr->md_cie;
+	pdu->len = hdr->len;
 
-	pdu->ll_id = (hdr.is_short != 0U) ? PDU_DATA_LLID_DATA_CONTINUE : hdr.ll_id;
-	pdu->md = hdr.md_cie;
-	pdu->len = hdr.len;
-
-	return true;
+	return LLL_HDT_RX_VALID;
 }
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 

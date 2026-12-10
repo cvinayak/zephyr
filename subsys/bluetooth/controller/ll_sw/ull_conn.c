@@ -1639,6 +1639,14 @@ void ull_conn_done(struct node_rx_event_done *done)
 	}
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->hdt.fmt_err != 0U) {
+		lll->hdt.fmt_err = 0U;
+
+		conn->llcp_terminate.reason_final = BT_HCI_ERR_INVALID_PACKET_FORMAT;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	reason_final = conn->llcp_terminate.reason_final;
 	if (reason_final) {
 		conn_cleanup(conn, reason_final);

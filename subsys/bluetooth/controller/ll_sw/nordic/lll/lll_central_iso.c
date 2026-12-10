@@ -1611,14 +1611,23 @@ static void isr_rx(void *param)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* Parse the LE HDT PHY packet into the ISO PDU buffer */
 	if ((crc_ok != 0U) && (cis_lll->rx.phy == PHY_HDT)) {
+		enum lll_hdt_rx_result result;
 		struct node_rx_pdu *node_rx;
 
 		node_rx = ull_iso_pdu_rx_alloc_peek(1U);
 		LL_ASSERT_DBG(node_rx);
 
-		if (!lll_hdt_cis_rx_pkt_parse(cis_lll,
-					      ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
-					      (void *)node_rx->pdu)) {
+		result = lll_hdt_cis_rx_pkt_parse(cis_lll,
+						  ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
+						  (void *)node_rx->pdu);
+		if (result != LLL_HDT_RX_VALID) {
+			if (result == LLL_HDT_RX_FMT_ERR) {
+				/* Terminate the CIS with Invalid Packet
+				 * Format, packet is ignored.
+				 */
+				cis_lll->hdt.fmt_err = 1U;
+			}
+
 			crc_ok = 0U;
 		}
 	}

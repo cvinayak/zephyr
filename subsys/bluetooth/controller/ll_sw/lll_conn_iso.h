@@ -106,6 +106,9 @@ struct lll_conn_iso_stream {
 		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
 		uint8_t sn:3;
 		uint8_t nesn:3;
+
+		/* Invalid Packet Format received, terminate the CIS */
+		uint8_t fmt_err:1;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
