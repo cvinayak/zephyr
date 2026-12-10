@@ -236,6 +236,31 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
 - HCI Read Maximum / Read Suggested Default / Write Suggested Default Data
   Length [v2] take or return the HDT set when PHY_S selects HDT.
 
+### PF0 Extended Header, rates and per-event PHY (M9a, M9b)
+
+- `lll_hdt.c` PF0 codec: Rx Portion, Extended Header (data length, Link
+  Quality, ACL Stop, NPI, CIS NPI, Additional Feature Flags, unknown
+  features skipped by length). Format violations terminate the ACL or CIS
+  with Invalid Packet Format (0x49), via `hdt.fmt_err`.
+- ACL STOP/GO: unacked data is held while the peer signals STOP; STOP is
+  sent when no Rx buffer is available, as an NPI packet when there is no
+  data.
+- Rates: highest rate received by both peers, at the ACL PHY update instant
+  and from the `LL_CIS_REQ` [v2] Rates; `hdt.ri` goes in the packet header.
+  HDT3+ uses the 4M radio mode (`hdt.emu_4m`, `PHY_HDT_RADIO()`), HDT2 2M.
+- ULL applies the PHY update instant while the previous LLL event may still
+  run. `lll_conn_phy_event_latch()`, called in the Central and Peripheral
+  `prepare_cb` after `lll_conn_prepare_reset()`, copies `phy_tx`, `phy_rx`,
+  `emu_4m` and `ri` into `hdt.*_event`. `LLL_CONN_PHY_TX/RX()` and
+  `LLL_CONN_PHY_TX_HDT/RX_HDT()` use the latched values; so does
+  `ull_conn_lll_max_tx_octets_get()`.
+- ULL-written and LLL-written `hdt` bit-fields are separated by `:0` in
+  `lll_conn.h` and `lll_conn_iso.h`, so a read-modify-write in one context
+  does not overwrite bits written by the other.
+- bsim build list: `tests/bsim/bluetooth/ll/compile.sh` and
+  `tests/bsim/bluetooth/ll/cis/compile.sh` build the `overlay-hdt.conf`
+  images.
+
 ## Risks
 
 - CPU time in `lll_conn_isr_rx` within tIFS (150 us): RX CRC32 plus TX
