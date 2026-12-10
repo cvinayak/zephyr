@@ -68,6 +68,13 @@ config TEST_FT_CEN_SKIP_EVENTS_COUNT
 	help
 	  Skip central ISO events count where all subevents are skipped.
 
+config TEST_USE_PHY_HDT
+	bool "Use the LE HDT PHY for the CISes"
+	depends on BT_CTLR_PHY_HDT
+	help
+	  Use the LE HDT PHY in both directions of the CISes instead of the
+	  LE 2M PHY.
+
 config BT_CTLR_SCAN_UNRESERVED
 	default y if TEST_CONNECT_ACL_FIRST
 	help

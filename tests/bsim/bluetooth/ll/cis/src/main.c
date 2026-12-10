@@ -68,6 +68,12 @@ static bt_addr_le_t peer_addr;
 #define CONN_TIMEOUT                                                                               \
 	MAX(BT_GAP_US_TO_CONN_TIMEOUT(CONN_INTERVAL_MAX_US * 6U), BT_GAP_MS_TO_CONN_TIMEOUT(100U))
 
+#if defined(CONFIG_TEST_USE_PHY_HDT)
+#define TEST_ISO_PHY BT_GAP_LE_PHY_HDT
+#else /* !CONFIG_TEST_USE_PHY_HDT */
+#define TEST_ISO_PHY BT_GAP_LE_PHY_2M
+#endif /* !CONFIG_TEST_USE_PHY_HDT */
+
 #define ADV_INTERVAL_MIN BT_GAP_MS_TO_ADV_INTERVAL(20)
 #define ADV_INTERVAL_MAX BT_GAP_MS_TO_ADV_INTERVAL(20)
 
@@ -118,6 +124,7 @@ static const char *phy2str(uint8_t phy)
 	case BT_GAP_LE_PHY_1M: return "LE 1M";
 	case BT_GAP_LE_PHY_2M: return "LE 2M";
 	case BT_GAP_LE_PHY_CODED: return "LE Coded";
+	case BT_GAP_LE_PHY_HDT: return "LE HDT";
 	default: return "Unknown";
 	}
 }
@@ -348,7 +355,13 @@ static void iso_connected(struct bt_iso_chan *chan)
 		}
 	}
 
-	printk("ISO Channel %p connected\n", chan);
+	printk("ISO Channel %p connected, PHY %s\n", chan,
+	       phy2str(iso_info.unicast.central.phy));
+
+	if (iso_info.unicast.central.phy != TEST_ISO_PHY) {
+		FAIL("Unexpected ISO PHY: 0x%02x\n", iso_info.unicast.central.phy);
+		return;
+	}
 
 	k_sem_give(&sem_iso_conn);
 
@@ -429,7 +442,7 @@ static void test_cis_central(void)
 
 	for (int i = 0; i < CONFIG_BT_ISO_MAX_CHAN; i++) {
 		iso_tx[i].sdu = SDU_SIZE;
-		iso_tx[i].phy = BT_GAP_LE_PHY_2M;
+		iso_tx[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_tx[i].rtn = 2U;
 		} else if (IS_ENABLED(CONFIG_TEST_CIS_MIXED_RTN)) {
@@ -447,7 +460,7 @@ static void test_cis_central(void)
 		}
 
 		iso_rx[i].sdu = CONFIG_BT_ISO_RX_MTU;
-		iso_rx[i].phy = BT_GAP_LE_PHY_2M;
+		iso_rx[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_rx[i].rtn = 2U;
 		} else {
@@ -728,7 +741,7 @@ static void test_cis_peripheral(void)
 
 	for (int i = 0; i < CONFIG_BT_ISO_MAX_CHAN; i++) {
 		iso_tx_p[i].sdu = SDU_SIZE;
-		iso_tx_p[i].phy = BT_GAP_LE_PHY_2M;
+		iso_tx_p[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_tx_p[i].rtn = 2U;
 		} else {
