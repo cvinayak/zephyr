@@ -154,10 +154,10 @@ def slide_title(prs):
          size=36, bold=True, color=WHITE, anchor=MSO_ANCHOR.MIDDLE)
     text(s, 0.6, 4.5, 12.1, 2.2, [
         ("Bluetooth LE High Data Throughput (Core v7.0), branch github_hdt", {"size": 20}),
-        ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2 rate, "
+        ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2..HDT7.5, "
          "payload window 1, no encryption", {"size": 18, "color": DGREY, "space": 10}),
-        ("Next: nrf54l15dk bring-up and tIFS measurement", {"size": 18, "color": DGREY,
-                                                           "space": 4}),
+        ("Next: PF1, payload windows 2..4, Link Quality Feedback",
+         {"size": 18, "color": DGREY, "space": 4}),
     ])
 
 
@@ -310,23 +310,23 @@ def slide_formats(prs):
         ["Short format (RI = 0): Control Header only, MD / CIE", "Yes", "Yes",
          "ack-only; CIS Null PDU"],
         ["PF0 (PFI = 0), one PDU, Initial Portion, CRC-32", "Yes", "Yes",
-         "HDT2 (RI = 1) only"],
-        ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "No", "No",
-         "RX drops XHP = 1"],
-        ["PF0 Rx Portion (RxPP)", "No", "No", "RX drops RxPP = 1"],
+         "RI = 1 (HDT2) to 5 (HDT7.5)"],
+        ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes",
+         "Stop on ACL only; LQ not reported"],
+        ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "invalid RxPP: 0x49"],
         ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "No", "No",
          "feature bit 82"],
         ["Payload window 2..4 (HDT Config exchange)", "No", "No", "window 1 only"],
-        ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "No", "No",
-         "planned: HDT2 on 2M, HDT3+ on 4M"],
+        ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "Yes", "Yes",
+         "HDT2 on 2M, HDT3+ on 4M (not run)"],
         ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
         ["BIS / Sync on HDT, HDT test packets", "-", "-", "not started"],
     ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
     text(s, 0.4, 5.55, 12.5, 1.8, [
-        ("Implemented: only the short format and packet format 0 (single PDU, no Extended "
-         "Header, no Rx Portion, HDT2) are implemented.", {"bold": True, "color": NAVY}),
-        ("Received packets using unsupported fields fail the parse and are treated as a "
-         "CRC error (no ack, retransmitted by the peer).", {"space": 6}),
+        ("Implemented: the short format and packet format 0 with Extended Header and Rx "
+         "Portion, rates HDT2 to HDT7.5.", {"bold": True, "color": NAVY}),
+        ("Received packets that violate the format (PFI without PF1 support, invalid Rx "
+         "Portion, unknown feature) terminate the link with 0x49.", {"space": 6}),
         ("Emulation limit: 8-bit nRF LENGTH caps the payload at 242 octets per packet.",
          {"space": 4, "color": DGREY}),
     ], size=14)
@@ -881,23 +881,25 @@ def slide_status(prs):
         "M8c LL_LENGTH_REQ / RSP [v2], HCI Data Length [v2]",
         "Opt HCI Data Length [v2] Read / Default, Read All Features",
         "Rebased on github_bt_ctlr_next (FSU, subrating, SCI, 4M)",
+        "M9a PF0 Extended Header, Rx Portion, ACL STOP / GO, NPI",
+        "M9b HDT3..HDT7.5 rate selection, 4M radio mode for HDT3+",
+        "Fix Peripheral lock step, PHY latched per connection event",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.cis.hdt"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
-        "M9  PF0 Extended Header, Rx Portion, PF1, payload windows 2..4, "
-        "HDT3..HDT7.5 (4M on air), Link Quality Feedback",
-        "Fix  throughput_hdt: supervision timeout after 8.75 ms conn update "
-        "(also on github_bt_ctlr_next, commit 6d19f72f926)",
+        "M9d PF1 codec, ACL payload windows 2..4 (feature bit 82)",
+        "M9e CIS PF1 and payload windows",
+        "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
         "M11 BIS / Sync on HDT, HDT test mode, CIG Parameters [v2], "
         "CIS Established [v3]",
     ]
-    box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim, 2M on air)", fill=GREEN, size=18, bold=True)
+    box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim)", fill=GREEN, size=18, bold=True)
     box(s, 6.85, 1.2, 6.0, 0.5, "Remaining", fill=ORANGE, size=18, bold=True)
-    text(s, 0.6, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in done]
-         + [("        " + d, {"space": 2, "size": 14, "color": DGREY}) for d in tests],
-         size=16)
+    text(s, 0.6, 1.85, 6.0, 5.4, [(d, {"space": 3}) for d in done]
+         + [("        " + d, {"space": 2, "size": 12, "color": DGREY}) for d in tests],
+         size=13)
     text(s, 6.95, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in nxt], size=15)
 
 

@@ -153,15 +153,17 @@ are handled as a CRC error.
       cases), throughput HDT bsim 644160 bps, CIS HDT bsim
 
 ### M9: Packet formats and rates
-- [ ] PF0 Extended Header (length, NPI, Stop, Link Quality)
-- [ ] PF0 Rx Portion
-- [ ] Packet format 1: blocks, Tx/Rx Portions, PHY INT
-- [ ] Payload window 2..4 (ACL and CIS)
-- [ ] HDT3/HDT4/HDT6/HDT7.5 rate selection, Link Quality Feedback
-      (`LL_HDT_LQF_REPORTING_IND`)
-- [ ] HDT3 and faster on air with the Nordic proprietary 4M radio mode
-      (HDT2 stays on 2M); timing, tIFS and scheduling use the radio mode in
-      use for the selected rate
+- [x] M9a: PF0 Extended Header (length, NPI, Stop, Link Quality), PF0 Rx
+      Portion, ACL STOP/GO flow control, Invalid Packet Format (0x49)
+- [x] M9b: HDT2..HDT7.5 rate selection; HDT3 and faster on air with the
+      Nordic proprietary 4M radio mode (HDT2 stays on 2M)
+- [x] PHY latched per connection event (`lll_conn_phy_event_latch()`), so a
+      PHY update instant applied by ULL does not change the PHY of an event
+      in progress
+- [ ] M9d: Packet format 1 codec (blocks, Tx/Rx Portions, PHY INT) and ACL
+      payload windows 2..4 (feature bit 82)
+- [ ] M9e: CIS packet format 1 and payload windows
+- [ ] M9c: Link Quality Feedback (`LL_HDT_LQF_REPORTING_IND`, feature bit 83)
 
 ### M10: Encryption
 - [ ] Encryption Key Schedule (prerequisite for compliant HDT), MIC 64/128,
@@ -183,17 +185,11 @@ Intervals and Nordic proprietary 4M PHY:
   controlled bits plus the HDT bits), under
   `CONFIG_BT_CTLR_EXTENDED_FEAT_SET`.
 
-Status after the rebase: CIS HDT bsim passes, baseline throughput passes
-(780800 bps). The HDT throughput bsim fails: both variants get a supervision
-timeout about 0.7 s after the connection update to 8.75 ms, and the HDT
-entries of the PHY list are not reached before the countdown ends. This
-also happens on plain `github_bt_ctlr_next`; the baseline variant still
-passes because it ends on 2M. Bisected to commit 6d19f72f926 ("Bluetooth:
-Controller: Update Peripheral role for defer lock step"): after one missed
-event the Peripheral keeps `latency_bust` and listens only every
-`latency_bust + 1` events. With the bust used once, Central and Peripheral
-still skip 3 of every 4 events each (ticker lazy 3) on disjoint events
-(Central 4n+2, Peripheral 4n+1) and never meet.
+Status after the rebase: the HDT throughput bsim timed out after the
+connection update to 8.75 ms with Coded PHY skipping. Fixed by "Bluetooth:
+Controller: Fix Peripheral lock step with skipping Central" (no skip on
+oust expire, latency bust incremented on each forced event out of sync).
+The HDT throughput, CIS HDT and ll/conn, ll/cis bsim tests pass.
 
 ## Test budget
 
