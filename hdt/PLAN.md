@@ -68,14 +68,16 @@ rate (no SoC with HDT radio registers yet). Everything above the radio mode
 - [x] Unit tests: `ctrl_phy_update` passes (HDT disabled in the suite)
 
 ### M4: Radio HAL and LLL data path (PF0 and short format)
-- [ ] HAL: `PHY_HDT` mapped to nRF 2M; access address from HPA
-- [ ] LLL ACL: HDT Control Header with HEC-C, PDU Header Zone Initial
+- [x] HAL: `PHY_HDT` mapped to nRF 2M; access address from HPA
+- [x] LLL ACL: HDT Control Header with HEC-C, PDU Header Zone Initial
       Portion, CRC32, 3-bit SN/NESN, short format for ack-only packets
-- [ ] Timing: air time of the emulated packet on 2M
+- [x] Timing: air time of the emulated packet on 2M
+- [ ] Measure ISR CPU time (CRC32) on nrf52/nrf54l15dk against tIFS
 
 ### M5: Throughput test on HDT
-- [ ] `tests/bsim/bluetooth/ll/throughput`: HDT scenario (overlay, script,
-      `tests.yaml`), passes on `nrf52_bsim`
+- [x] `tests/bsim/bluetooth/ll/throughput`: HDT scenario (overlay, script,
+      `tests.yaml`), passes on `nrf52_bsim`: 644160 bps on HDT
+      (780800 bps on 2M; 251 octet PDUs fragment into 242 + 9)
 - [ ] Build-only check for `nrf54l15dk/nrf54l15/cpuapp`
 
 ### M6: CIS on HDT (LE Audio)
