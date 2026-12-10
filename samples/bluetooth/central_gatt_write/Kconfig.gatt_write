@@ -18,6 +18,13 @@ config USE_PHY_UPDATE_ITERATION_ONCE
 	help
 	  Perform PHY Update for a single iteration.
 
+config USE_PHY_UPDATE_HDT
+	bool "Test PHY Update to LE HDT PHY"
+	depends on BT_USER_PHY_UPDATE
+	help
+	  Include PHY Updates to and from the LE HDT PHY in the PHY Update
+	  iterations, and finally stay on the LE HDT PHY.
+
 config USE_NOTIFY
 	bool "Use GATT Notifications instead of Write without Response"
 	help

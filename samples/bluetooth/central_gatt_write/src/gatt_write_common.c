@@ -126,12 +126,32 @@ static void phy_update_iterate(struct bt_conn *conn)
 			.pref_rx_phy = BT_GAP_LE_PHY_CODED,
 		},
 
+#if defined(CONFIG_USE_PHY_UPDATE_HDT)
+		/* LE HDT PHY in both directions, and back to GFSK PHYs */
+		{
+			.options = BT_CONN_LE_PHY_OPT_NONE,
+			.pref_tx_phy = BT_GAP_LE_PHY_HDT,
+			.pref_rx_phy = BT_GAP_LE_PHY_HDT,
+		}, {
+			.options = BT_CONN_LE_PHY_OPT_NONE,
+			.pref_tx_phy = BT_GAP_LE_PHY_2M,
+			.pref_rx_phy = BT_GAP_LE_PHY_2M,
+		},
+
+		/* Finally stop at LE HDT PHY Tx with Rx on LE HDT PHY */
+		{
+			.options = BT_CONN_LE_PHY_OPT_NONE,
+			.pref_tx_phy = BT_GAP_LE_PHY_HDT,
+			.pref_rx_phy = BT_GAP_LE_PHY_HDT,
+		},
+#else /* !CONFIG_USE_PHY_UPDATE_HDT */
 		/* Finally stop at 2M Tx with Rx on 2M */
 		{
 			.options = BT_CONN_LE_PHY_OPT_NONE,
 			.pref_tx_phy = BT_GAP_LE_PHY_2M,
 			.pref_rx_phy = BT_GAP_LE_PHY_2M,
 		},
+#endif /* !CONFIG_USE_PHY_UPDATE_HDT */
 	};
 	int err;
 
