@@ -168,8 +168,24 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   CRC32 is checked in software.
 - Host: `cig_phy_to_hci()` in `subsys/bluetooth/host/iso.c` maps
   `BT_GAP_LE_PHY_HDT` to HCI CIG PHY BIT(4).
-- Not done: encryption, payload windows > 1, Max_PDU cap at 242 in ULL,
-  `HCI_LE_Set_CIG_Parameters` [v2], peer HDT feature check before CIS.
+- Max_PDU is capped at 242 on HDT (`ull_central_iso.c` CIG parameters,
+  `ull_llcp_cc.c` Peripheral `LL_CIS_REQ` check).
+- Not done: encryption, payload windows > 1, `HCI_LE_Set_CIG_Parameters`
+  [v2].
+
+### Feature Page Exchange (M8a)
+
+- `BT_CTLR_EXT_FEAT_SET` (selected by `BT_CTLR_PHY_HDT`): page 0 bit 63,
+  page 1 via `LL_FEAT_PAGE1`, `LL_FEAT_MAX_PAGE` = 1.
+- PDUs `LL_FEATURE_EXT_REQ/RSP` (0x2B/0x2C, 27 octets: Max_Page, Page,
+  24 feature octets) in `pdu.h`; encode/decode in `ull_llcp_pdu.c`.
+- Procedure `PROC_FEATURE_PAGE_EXCHANGE` in `ull_llcp_common.c` (local and
+  remote FSMs). Peer page 1 stored in `conn->llcp.fpe` (`features_peer`,
+  `valid`, `max_page`). `LL_UNKNOWN_RSP` sets `valid` with zero features.
+- `ull_llcp.c` `hdt_feature_page_exchange()` enqueues Feature Exchange (if
+  `fex` not valid) and page 1 before `ull_cp_phy_update()` /
+  `ull_cp_cis_create()` with HDT. `feature_peer_hdt()` gates the Central
+  `LL_PHY_UPDATE_IND` choice and `lp_cc_initial_checks()`.
 
 ## Risks
 
