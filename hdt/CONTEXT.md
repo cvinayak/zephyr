@@ -257,7 +257,7 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   `lll_conn.h` and `lll_conn_iso.h`, so a read-modify-write in one context
   does not overwrite bits written by the other.
 - bsim build list: `tests/bsim/bluetooth/ll/compile.sh` and
-  `tests/bsim/bluetooth/ll/cis/compile.sh` build the `overlay-hdt.conf`
+  `tests/bsim/bluetooth/ll/cis/compile.sh` build the `overlay-hdt*.conf`
   images.
 
 ### ACL packet format 1 and payload windows (M9d)
@@ -294,6 +294,31 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   extra copies in the Rx ISR not modelled on bsim, PHY update instant
   reached without an ack exchange after `win_tx` is reduced leaves the
   1-bit SN ambiguous.
+
+### CIS packet format 1 and payload windows (M9e)
+
+- Local CIS windows in `LL_HDT_CONFIG_REQ/RSP`: Tx 4 when PF1 is allowed
+  (`ull_conn_hdt_cis_win_tx_get()`), Rx
+  `MIN(PDU_HDT_CIS_WIN_MAX, CONFIG_BT_CTLR_ISO_RX_BUFFERS)`.
+- `lp_cc_hdt_set()` (`ull_llcp_cc.c`) sets rates, 4M flags, `hdt.win_tx`,
+  `hdt.win_rx` and the LL_CIS_REQ [v2] Payload Window Sizes when the PDU
+  is encoded, after the Feature Page and HDT Config exchanges queued
+  before CIS Create complete. Windows are the smaller of local and peer,
+  1 without bit 82 or a valid HDT configuration. Peripheral validates the
+  windows in `rp_cc_check_phy()` and sets them in `ull_peripheral_iso.c`.
+- `lll_hdt.c`: `hdt_cis_pf1_tx_units_get()` takes the Tx nodes with
+  consecutive payload numbers from the current one, within `win_tx`, the
+  remaining BN and the PF0 packet length of Max_PDU (subevent length and
+  CIG timing unchanged). PF1 used when NPI is clear and more than one
+  payload fits.
+- Rx: PF1 parse bounds acks to the payloads sent and new payloads to
+  `win_rx`. The first ack and payload use the 1-bit SN / NESN path of
+  the CIS ISRs; `lll_hdt_cis_ack_extra_get()` repeats the Tx ack, and
+  `lll_hdt_cis_rx_extra_copy()` enqueues each extra payload with an ISO
+  Rx buffer (`hdt_rx_extra_enqueue()` in the Central and Peripheral ISO
+  LLL).
+- Limitation: extra payloads only fit when SDUs are shorter than Max_PDU
+  and BN > 1.
 
 ## Risks
 

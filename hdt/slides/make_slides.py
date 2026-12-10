@@ -297,7 +297,7 @@ def slide_cis_msc(prs):
 
     text(s, 0.4, 6.7, 12.5, 0.75, [
         ("Peripheral rejects: asymmetric HDT / GFSK, missing [v2] fields or HDT2 rate, "
-         "payload window > 1, MIC (encryption).", {"size": 12, "color": DGREY}),
+         "unsupported payload window, MIC (encryption).", {"size": 12, "color": DGREY}),
         ("Host: BT_GAP_LE_PHY_HDT in ISO QoS, mapped to HCI CIG PHY bit 4. "
          "bsim: bluetooth.controller.cis.hdt (1 Central, 2 Peripherals) passes.",
          {"size": 12, "color": DGREY}),
@@ -315,10 +315,10 @@ def slide_formats(prs):
         ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes",
          "Stop on ACL only; LQ not reported"],
         ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "invalid RxPP: 0x49"],
-        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "No",
+        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "Yes",
          "bit 82; Tx one block per payload"],
-        ["Payload window 2..4 (HDT Config exchange)", "Yes", "No",
-         "ACL Rx window <= Rx buffers"],
+        ["Payload window 2..4 (HDT Config exchange)", "Yes", "Yes",
+         "Rx window <= Rx buffers"],
         ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "Yes", "Yes",
          "HDT2 on 2M, HDT3+ on 4M (not run)"],
         ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
@@ -326,10 +326,10 @@ def slide_formats(prs):
     ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
     text(s, 0.4, 5.55, 12.5, 1.8, [
         ("Implemented: the short format and packet format 0 with Extended Header and Rx "
-         "Portion, rates HDT2 to HDT7.5, ACL packet format 1.",
+         "Portion, rates HDT2 to HDT7.5, ACL and CIS packet format 1.",
          {"bold": True, "color": NAVY}),
-        ("Received packets that violate the format (PF1 on CIS, invalid Rx / Tx "
-         "Portion, unknown feature) terminate the link with 0x49.", {"space": 6}),
+        ("Received packets that violate the format (PF1 beyond the payload window, "
+         "invalid Rx / Tx Portion, unknown feature) terminate the link with 0x49.", {"space": 6}),
         ("Emulation limit: 8-bit nRF LENGTH caps the payload at 242 octets per packet.",
          {"space": 4, "color": DGREY}),
     ], size=14)
@@ -732,7 +732,8 @@ def slide_pf1_cig_timing(prs):
         ("ACL event is scheduled in the ISO interval gap when its anchor falls "
          "there; ULL ISO-AL / datapath (SDU fragmentation, flush, rx PDU to HCI) "
          "runs between radio events.", {"space": 2}),
-        ("PF1 on CIS is not implemented yet (PF0, window 1 only).",
+        ("PF1 on CIS: payloads of the CIS event that fit the PF0 length of "
+         "Max_PDU; subevent length unchanged.",
          {"space": 2, "color": DGREY}),
     ], size=12)
 
@@ -839,7 +840,6 @@ def slide_pf1_cig_msc(prs):
     step(0.35)
     arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates, Config_ID, payload window\n"
           "sizes, MIC_Length, packet format PF1", lines_=2, size=11)
-    pending(s, lanes["PC"] + 0.15, y[0] + 0.1, "PF1: pending")
     step(0.53)
     arrow("PC", "PH", "HCI_LE_CIS_Request", size=11)
     step(0.31)
@@ -861,7 +861,7 @@ def slide_pf1_cig_msc(prs):
 
     text(s, 0.4, 6.75, 12.5, 0.65, [
         ("Implemented today: HCI_LE_Set_CIG_Parameters with PHY bit 4, LL_CIS_REQ / IND "
-         "[v2] with PF0 and window 1, HCI_LE_CIS_Established with PHY 0x05.",
+         "[v2] with PF1 and payload windows 2..4, HCI_LE_CIS_Established with PHY 0x05.",
          {"size": 12, "color": DGREY}),
         ("Orange: not implemented in the Zephyr branch yet.",
          {"size": 12, "color": DGREY}),
@@ -887,12 +887,12 @@ def slide_status(prs):
         "M9b HDT3..HDT7.5 rate selection, 4M radio mode for HDT3+",
         "Fix Peripheral lock step, PHY latched per connection event",
         "M9d ACL PF1, payload windows 2..4 (feature bit 82)",
+        "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.throughput_hdt_pf1",
-             "bluetooth.controller.cis.hdt"]
+             "bluetooth.controller.cis.hdt", "bluetooth.controller.cis.hdt_pf1"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
-        "M9e CIS PF1 and payload windows",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
         "M11 BIS / Sync on HDT, HDT test mode, CIG Parameters [v2], "
