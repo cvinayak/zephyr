@@ -67,8 +67,12 @@
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 #define PHY_VALID_MASK (PHY_VALID_MASK_GFSK | PHY_HDT)
+/* Emulated LE HDT PHY packets limit the CIS PDU payload */
+#define CIS_PDU_LEN_MAX(phy, len) ((((phy) & PHY_HDT) != 0U) ? \
+				   MIN((len), PDU_HDT_EMU_PAYLOAD_SIZE_MAX) : (len))
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define PHY_VALID_MASK (PHY_VALID_MASK_GFSK)
+#define CIS_PDU_LEN_MAX(phy, len) (len)
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 /* CIS Create Procedure uses 3 PDU transmissions, and one connection interval to process the LLCP
@@ -97,8 +101,8 @@ static void ticker_op_cb(uint32_t status, void *param);
 static uint32_t iso_interval_adjusted_bn_max_pdu_get(bool framed, uint32_t iso_interval,
 						     uint32_t iso_interval_cig,
 						     uint32_t sdu_interval,
-						     uint16_t max_sdu, uint8_t *bn,
-						     uint8_t *max_pdu);
+						     uint16_t max_sdu, uint16_t pdu_len_max,
+						     uint8_t *bn, uint8_t *max_pdu);
 static uint8_t ll_cig_parameters_validate(void);
 static uint8_t ll_cis_parameters_validate(uint8_t cis_idx, uint8_t cis_id,
 					  uint16_t c_sdu, uint16_t p_sdu,
@@ -386,9 +390,11 @@ ll_cig_parameters_commit_retry:
 			/* Use Max_PDU = MIN(<buffer_size>, Max_SDU) as default.
 			 * May be changed by set_bn_max_pdu.
 			 */
-			cis->lll.tx.max_pdu = MIN(LL_CIS_OCTETS_TX_MAX,
+			cis->lll.tx.max_pdu = MIN(CIS_PDU_LEN_MAX(cis->lll.tx.phy,
+								  LL_CIS_OCTETS_TX_MAX),
 						  cis->c_max_sdu);
-			cis->lll.rx.max_pdu = MIN(LL_CIS_OCTETS_RX_MAX,
+			cis->lll.rx.max_pdu = MIN(CIS_PDU_LEN_MAX(cis->lll.rx.phy,
+								  LL_CIS_OCTETS_RX_MAX),
 						  cis->p_max_sdu);
 
 			/* Calculate BN and Max_PDU (framed) for both
@@ -404,7 +410,10 @@ ll_cig_parameters_commit_retry:
 				iso_interval_adjust_us =
 					iso_interval_adjusted_bn_max_pdu_get(cis->framed,
 						iso_interval_us, iso_interval_cig_us,
-						cig->c_sdu_interval, cis->c_max_sdu, &bn, &max_pdu);
+						cig->c_sdu_interval, cis->c_max_sdu,
+						CIS_PDU_LEN_MAX(cis->lll.tx.phy,
+								LL_CIS_OCTETS_TX_MAX),
+						&bn, &max_pdu);
 				if (iso_interval_adjust_us != iso_interval_us) {
 					iso_interval_us = iso_interval_adjust_us;
 
@@ -426,7 +435,10 @@ ll_cig_parameters_commit_retry:
 				iso_interval_adjust_us =
 					iso_interval_adjusted_bn_max_pdu_get(cis->framed,
 						iso_interval_us, iso_interval_cig_us,
-						cig->p_sdu_interval, cis->p_max_sdu, &bn, &max_pdu);
+						cig->p_sdu_interval, cis->p_max_sdu,
+						CIS_PDU_LEN_MAX(cis->lll.rx.phy,
+								LL_CIS_OCTETS_TX_MAX),
+						&bn, &max_pdu);
 				if (iso_interval_adjust_us != iso_interval_us) {
 					iso_interval_us = iso_interval_adjust_us;
 
@@ -769,6 +781,11 @@ uint8_t ll_cis_parameters_test_set(uint8_t cis_id, uint8_t nse,
 	status = ll_cis_parameters_validate(cis_idx, cis_id, c_sdu, p_sdu, c_phy, p_phy);
 	if (status) {
 		return status;
+	}
+
+	if ((c_pdu != CIS_PDU_LEN_MAX(c_phy, c_pdu)) ||
+	    (p_pdu != CIS_PDU_LEN_MAX(p_phy, p_pdu))) {
+		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 	}
 
 	memset(&ll_iso_setup.stream[cis_idx], 0, sizeof(struct ll_conn_iso_stream));
@@ -1382,8 +1399,8 @@ static void ticker_op_cb(uint32_t status, void *param)
 static uint32_t iso_interval_adjusted_bn_max_pdu_get(bool framed, uint32_t iso_interval,
 						     uint32_t iso_interval_cig,
 						     uint32_t sdu_interval,
-						     uint16_t max_sdu, uint8_t *bn,
-						     uint8_t *max_pdu)
+						     uint16_t max_sdu, uint16_t pdu_len_max,
+						     uint8_t *bn, uint8_t *max_pdu)
 {
 	if (framed) {
 		uint32_t max_drift_us;
@@ -1428,7 +1445,7 @@ static uint32_t iso_interval_adjusted_bn_max_pdu_get(bool framed, uint32_t iso_i
 			 */
 			max_pdu_bn1 = ceil_f * (PDU_ISO_SEG_HDR_SIZE +
 						PDU_ISO_SEG_TIMEOFFSET_SIZE) + ceil_f_x_max_sdu;
-			*bn = DIV_ROUND_UP(max_pdu_bn1, LL_CIS_OCTETS_TX_MAX);
+			*bn = DIV_ROUND_UP(max_pdu_bn1, pdu_len_max);
 			*max_pdu = DIV_ROUND_UP(max_pdu_bn1, *bn) + PDU_ISO_SEG_HDR_SIZE;
 		}
 	} else {

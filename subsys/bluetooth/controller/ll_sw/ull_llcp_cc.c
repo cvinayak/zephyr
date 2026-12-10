@@ -305,10 +305,13 @@ static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 		const struct pdu_data_llctrl_cis_req_v2 *req = &pdu->llctrl.cis_req_v2;
 
 		/* Both directions on the LE HDT PHY, LL_CIS_REQ [v2] or above,
-		 * the HDT2 rate in each direction with data, and no packet
-		 * format 1 features (Payload Window Size of 1, no MIC).
+		 * the HDT2 rate in each direction with data, no packet format 1
+		 * features (Payload Window Size of 1, no MIC), and Max_PDU
+		 * within the emulated LE HDT PHY packet.
 		 */
 		if (!c_hdt || !p_hdt ||
+		    (sys_le16_to_cpu(req->v1.c_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
+		    (sys_le16_to_cpu(req->v1.p_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
 		    (pdu->len < PDU_DATA_LLCTRL_LEN(cis_req_v2)) ||
 		    ((req->v1.c_bn != 0U) &&
 		     ((sys_le16_to_cpu(req->rates_c_to_p) & PDU_CIS_REQ_RATE_HDT2) == 0U)) ||
