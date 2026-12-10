@@ -227,7 +227,15 @@ static int prepare_cb(struct lll_prepare_param *p)
 	radio_tx_power_set(RADIO_TXP_DEFAULT);
 #endif /* CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL */
 
-	radio_aa_set(lll->access_addr);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->phy_rx == PHY_HDT) {
+		/* LE HDT PHY uses the HDT Packet Address as access address */
+		radio_aa_set(lll->hdt.hpa);
+	} else
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	{
+		radio_aa_set(lll->access_addr);
+	}
 	radio_crc_configure(PDU_CRC_POLYNOMIAL,
 				sys_get_le24(lll->crc_init));
 
