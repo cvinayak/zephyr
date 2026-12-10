@@ -70,9 +70,12 @@
 /* Emulated LE HDT PHY packets limit the CIS PDU payload */
 #define CIS_PDU_LEN_MAX(phy, len) ((((phy) & PHY_HDT) != 0U) ? \
 				   MIN((len), PDU_HDT_EMU_PAYLOAD_SIZE_MAX) : (len))
+#define CIS_PDU_LEN_INVALID(phy, len) ((((phy) & PHY_HDT) != 0U) && \
+				       ((len) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX))
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define PHY_VALID_MASK (PHY_VALID_MASK_GFSK)
 #define CIS_PDU_LEN_MAX(phy, len) (len)
+#define CIS_PDU_LEN_INVALID(phy, len) false
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 /* CIS Create Procedure uses 3 PDU transmissions, and one connection interval to process the LLCP
@@ -783,8 +786,7 @@ uint8_t ll_cis_parameters_test_set(uint8_t cis_id, uint8_t nse,
 		return status;
 	}
 
-	if ((c_pdu != CIS_PDU_LEN_MAX(c_phy, c_pdu)) ||
-	    (p_pdu != CIS_PDU_LEN_MAX(p_phy, p_pdu))) {
+	if (CIS_PDU_LEN_INVALID(c_phy, c_pdu) || CIS_PDU_LEN_INVALID(p_phy, p_pdu)) {
 		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 	}
 
