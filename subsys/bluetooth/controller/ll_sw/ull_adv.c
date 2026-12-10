@@ -1060,6 +1060,8 @@ uint8_t ll_adv_enable(uint8_t enable)
 		conn_lll->hdt.hpa_valid = 0U;
 		conn_lll->hdt.sn = 0U;
 		conn_lll->hdt.nesn = 0U;
+		conn_lll->hdt.ri = 0U;
+		conn_lll->hdt.emu_4m = 0U;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_CONN_RSSI)

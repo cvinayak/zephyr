@@ -21,6 +21,8 @@ bool ull_conn_hpa_is_valid(const uint8_t *hpa);
 void ull_conn_hpa_generate(uint8_t *hpa);
 void ull_conn_hdt_pref_init(struct ll_conn *conn);
 uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn);
+uint8_t ull_conn_hdt_peer_rx_rates_get(struct ll_conn *conn);
+uint8_t ull_conn_hdt_ri_get(uint8_t rates);
 void ull_conn_default_past_param_set(uint8_t mode, uint16_t skip, uint16_t timeout,
 				     uint8_t cte_type);
 struct past_params ull_conn_default_past_param_get(void);

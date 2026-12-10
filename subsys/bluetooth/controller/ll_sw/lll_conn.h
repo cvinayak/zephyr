@@ -250,6 +250,13 @@ struct lll_conn {
 		uint8_t held:1;
 		/* Invalid Packet Format received, terminate the connection */
 		uint8_t fmt_err:1;
+
+		/* Rate Indicator of transmitted packets, both directions use the
+		 * highest rate allowed by both the peers.
+		 */
+		uint8_t ri:3;
+		/* Rate is emulated using the 4 Mbps radio mode */
+		uint8_t emu_4m:1;
 	} hdt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -306,6 +313,15 @@ struct lll_conn {
 	struct lll_df_conn_tx_cfg df_tx_cfg;
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 };
+
+/* PHY used to configure the radio, LE HDT PHY may use the 4 Mbps radio mode */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CONN_PHY_TX(lll) PHY_HDT_RADIO((lll)->phy_tx, (lll)->hdt.emu_4m)
+#define LLL_CONN_PHY_RX(lll) PHY_HDT_RADIO((lll)->phy_rx, (lll)->hdt.emu_4m)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CONN_PHY_TX(lll) ((lll)->phy_tx)
+#define LLL_CONN_PHY_RX(lll) ((lll)->phy_rx)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 /* Connection interval value at or above which the interval is in CONN_INT_UNIT_US units,
  * below which it is a low latency connection interval in CONN_LOW_LAT_INT_UNIT_US units.

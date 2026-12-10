@@ -268,11 +268,19 @@
  * header (2) and CRC (3) octets plus the LE HDT PHY overhead, 4 us per octet.
  */
 #define PDU_HDT_EMU_MAX_US(octets) (((octets) + 11U + PDU_HDT_OVERHEAD_SIZE) << 2)
-#define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? PHY_2M : (phy))
+/* LE HDT PHY rates HDT3 and faster are emulated using the Nordic proprietary
+ * 4 Mbps radio mode, indicated by PHY_4M set together with PHY_HDT.
+ */
+#define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? \
+				((((phy) & PHY_4M) != 0U) ? PHY_4M : PHY_2M) : (phy))
+/* Radio PHY of a LE HDT PHY direction, emulated using the 4 Mbps radio mode */
+#define PHY_HDT_RADIO(phy, emu_4m) ((((phy) == PHY_HDT) && ((emu_4m) != 0U)) ? \
+				    (PHY_HDT | PHY_4M) : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define PHY_GFSK(phy)          (phy)
+#define PHY_HDT_RADIO(phy, emu_4m) (phy)
 #define PDU_HDT_EXTRA(phy)     0U
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */
 

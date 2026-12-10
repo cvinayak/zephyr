@@ -198,7 +198,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 #if defined(CONFIG_BT_CTLR_PHY)
 	/* back up rx PHY for use in drift compensation */
-	lll->periph.phy_rx_event = lll->phy_rx;
+	lll->periph.phy_rx_event = LLL_CONN_PHY_RX(lll);
 #endif /* CONFIG_BT_CTLR_PHY */
 
 	/* Ensure that empty flag reflects the state of the Tx queue, as a
@@ -265,7 +265,8 @@ static int prepare_cb(struct lll_prepare_param *p)
 		if (df_rx_params->is_enabled == true) {
 			(void)lll_df_conf_cte_rx_enable(df_rx_params->slot_durations,
 						  df_rx_params->ant_sw_len, df_rx_params->ant_ids,
-						  data_chan_use, CTE_INFO_IN_S1_BYTE, lll->phy_rx);
+						  data_chan_use, CTE_INFO_IN_S1_BYTE,
+						  LLL_CONN_PHY_RX(lll));
 			lll->df_rx_cfg.chan = data_chan_use;
 		} else {
 			lll_df_conf_cte_info_parsing_enable();
@@ -280,8 +281,8 @@ static int prepare_cb(struct lll_prepare_param *p)
 #if defined(CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE)
 /* Use special API for SOC that requires compensation for PHYEND event delay. */
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_with_delay_compensation_and_tx(lll->phy_rx,
-							     PHY_FLAGS_UNUSED, lll->phy_tx,
+	radio_switch_complete_with_delay_compensation_and_tx(LLL_CONN_PHY_RX(lll),
+							     PHY_FLAGS_UNUSED, LLL_CONN_PHY_TX(lll),
 							     lll->phy_flags, end_evt_delay);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_with_delay_compensation_and_tx(PHY_LEGACY,
@@ -298,7 +299,8 @@ static int prepare_cb(struct lll_prepare_param *p)
 	 */
 	if (!IS_ENABLED(CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE)) {
 #if defined(CONFIG_BT_CTLR_PHY)
-		radio_switch_complete_and_tx(lll->phy_rx, PHY_FLAGS_UNUSED, lll->phy_tx,
+		radio_switch_complete_and_tx(LLL_CONN_PHY_RX(lll), PHY_FLAGS_UNUSED,
+					     LLL_CONN_PHY_TX(lll),
 					     lll->phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY && !CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE */
 		radio_switch_complete_and_tx(PHY_LEGACY, PHY_FLAGS_UNUSED,
@@ -355,9 +357,9 @@ static int prepare_cb(struct lll_prepare_param *p)
 #endif /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_ready_delay_get(lll->phy_rx, PHY_FLAGS_S8);
-	hcto += addr_us_get(lll->phy_rx);
-	hcto += radio_rx_address_delay_get(lll->phy_rx, PHY_FLAGS_S8);
+	hcto += radio_rx_ready_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
+	hcto += addr_us_get(LLL_CONN_PHY_RX(lll));
+	hcto += radio_rx_address_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
 #else /* !CONFIG_BT_CTLR_PHY */
 	hcto += radio_rx_ready_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 	hcto += addr_us_get(0);
@@ -371,7 +373,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(remainder_us +
-				 radio_rx_ready_delay_get(lll->phy_rx, PHY_FLAGS_S8) -
+				 radio_rx_ready_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8) -
 				 HAL_RADIO_GPIO_LNA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_gpio_pa_lna_enable(remainder_us +
