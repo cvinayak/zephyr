@@ -11,8 +11,18 @@ if(NOT("${SB_CONFIG_NET_CORE_BOARD}" STREQUAL ""))
     BOARD       ${SB_CONFIG_NET_CORE_BOARD}
   )
 
+  set(NET_APP_EXTRA_CONF_FILE ${NET_APP_SRC_DIR}/extra-iso-bt_ll_sw_split.conf)
+
+  if(SB_CONFIG_TEST_HDT)
+    list(APPEND NET_APP_EXTRA_CONF_FILE ${APP_DIR}/overlay-hdt-bt_ll_sw_split.conf)
+  endif()
+
+  if(SB_CONFIG_TEST_HDT_PACKET_FORMAT_1)
+    list(APPEND NET_APP_EXTRA_CONF_FILE ${APP_DIR}/overlay-hdt_pf1-bt_ll_sw_split.conf)
+  endif()
+
   set(${NET_APP}_EXTRA_CONF_FILE
-    ${NET_APP_SRC_DIR}/extra-iso-bt_ll_sw_split.conf
+    ${NET_APP_EXTRA_CONF_FILE}
     CACHE INTERNAL ""
   )
 

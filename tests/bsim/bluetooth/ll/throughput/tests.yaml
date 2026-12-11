@@ -29,11 +29,10 @@ tests:
         - tests_scripts/gatt_write_no_phy_update.sh
 
   bluetooth.controller.throughput_hdt:
-    platform_allow:
-      - nrf52_bsim
-      - nrf54l15bsim/nrf54l15/cpuapp
     extra_overlay_confs:
       - overlay-hdt.conf
+    extra_args:
+      - SB_CONFIG_TEST_HDT=y
     harness_config:
       fixture: bsim_multi_test
       bsim_exe_name: tests_bsim_bluetooth_ll_throughput_prj_conf_overlay-hdt_conf
@@ -41,11 +40,11 @@ tests:
         - tests_scripts/gatt_write_hdt.sh
 
   bluetooth.controller.throughput_hdt_pf1:
-    platform_allow:
-      - nrf52_bsim
-      - nrf54l15bsim/nrf54l15/cpuapp
     extra_overlay_confs:
       - overlay-hdt_pf1.conf
+    extra_args:
+      - SB_CONFIG_TEST_HDT=y
+      - SB_CONFIG_TEST_HDT_PACKET_FORMAT_1=y
     harness_config:
       fixture: bsim_multi_test
       bsim_exe_name: tests_bsim_bluetooth_ll_throughput_prj_conf_overlay-hdt_pf1_conf
