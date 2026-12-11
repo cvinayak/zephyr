@@ -45,4 +45,14 @@ else
     exe_name=bs_${BOARD_TS}_${app}_prj_conf sysbuild=1 compile
 fi
 
+if [ "${BOARD_TS}" == "nrf54l15bsim_nrf54l15_cpuapp" ]; then
+  app=${SOURCE_SAMPLE} \
+    conf_overlay='overlay-bt_ll_sw_split.conf;overlay-phy-4m.conf' \
+    exe_name=bs_${BOARD_TS}_${app}_prj_conf_overlay-phy-4m_conf sysbuild=1 compile
+  app=tests/bsim/bluetooth/audio_samples/bap_broadcast_sink \
+    conf_file=${ZEPHYR_BASE}/${SINK_SAMPLE}/prj.conf \
+    conf_overlay="${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-bt_ll_sw_split.conf;${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-phy-4m.conf" \
+    exe_name=bs_${BOARD_TS}_${app}_prj_conf_overlay-phy-4m_conf sysbuild=1 compile
+fi
+
 wait_for_background_jobs
