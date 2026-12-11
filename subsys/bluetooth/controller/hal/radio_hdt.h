@@ -98,8 +98,11 @@ struct radio_hdt_hdr {
 	struct radio_hdt_pl pl[RADIO_HDT_WIN_MAX];
 };
 
-void radio_hdt_pkt_configure(uint8_t pdu_type, uint8_t phy);
+uint8_t radio_hdt_rates_get(void);
+uint8_t radio_hdt_phy_get(uint8_t ri);
 uint8_t radio_hdt_ri_get(uint8_t phy);
+uint32_t radio_hdt_time_get(uint16_t octets, uint8_t ri);
+void radio_hdt_pkt_configure(uint8_t pdu_type, uint8_t phy);
 void radio_hdt_tx_pkt_set(const uint8_t *hpa, const uint8_t *crc_init,
 			  const struct radio_hdt_hdr *hdr, const uint8_t *payload);
 void radio_hdt_rx_pkt_set(void);

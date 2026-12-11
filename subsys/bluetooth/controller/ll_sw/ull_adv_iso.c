@@ -12,6 +12,7 @@
 #include "hal/cpu.h"
 #include "hal/ccm.h"
 #include "hal/ticker.h"
+#include "hal/radio_hdt.h"
 
 #include "util/util.h"
 #include "util/mem.h"
@@ -801,10 +802,11 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 		if (test_config && (max_pdu > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
 			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 		}
-#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
-		/* HDT4 using the 4 Mbps radio mode when supported, else HDT2 */
-		phy = PHY_HDT | (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) ? PHY_4M : 0U);
+		/* HDT4 when supported by the radio, else HDT2 */
+		phy = radio_hdt_phy_get(((radio_hdt_rates_get() & PDU_HDT_RATE_HDT4) != 0U) ?
+					RADIO_HDT_RI_4M : RADIO_HDT_RI_2M);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	} else {
 		phy &= ~BT_HCI_ISO_PHY_HDT;
 		if (phy == 0U) {

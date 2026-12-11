@@ -106,13 +106,12 @@ struct lll_conn_iso_stream {
 		/* Members written in ULL context. They do not share a storage
 		 * unit with the members written in LLL context.
 		 */
-		/* Rate Indicator of transmitted packets */
-		uint8_t ri:3;
-		/* Transmit and receive rates are emulated using the 4 Mbps
-		 * radio mode.
+		/* Rate Indicator of transmitted and received packets, the
+		 * radio PHY is returned by the radio HAL for the Rate
+		 * Indicator.
 		 */
-		uint8_t tx_4m:1;
-		uint8_t rx_4m:1;
+		uint8_t ri:3;
+		uint8_t ri_rx:3;
 		uint8_t :0;
 		/* Payload window sizes, 1 to 4, packet format 1 is used when
 		 * greater than 1.
@@ -160,10 +159,14 @@ struct lll_conn_iso_stream {
 	memq_link_t *link_tx_free;
 };
 
-/* PHY used to configure the radio, LE HDT PHY may use the 4 Mbps radio mode */
+/* PHY used to configure the radio, the radio HAL returns the radio PHY of the
+ * LE HDT PHY for the Rate Indicator.
+ */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-#define LLL_CIS_PHY_TX(cis_lll) PHY_HDT_RADIO((cis_lll)->tx.phy, (cis_lll)->hdt.tx_4m)
-#define LLL_CIS_PHY_RX(cis_lll) PHY_HDT_RADIO((cis_lll)->rx.phy, (cis_lll)->hdt.rx_4m)
+#define LLL_CIS_PHY_TX(cis_lll) (((cis_lll)->tx.phy == PHY_HDT) ? \
+				 radio_hdt_phy_get((cis_lll)->hdt.ri) : (cis_lll)->tx.phy)
+#define LLL_CIS_PHY_RX(cis_lll) (((cis_lll)->rx.phy == PHY_HDT) ? \
+				 radio_hdt_phy_get((cis_lll)->hdt.ri_rx) : (cis_lll)->rx.phy)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define LLL_CIS_PHY_TX(cis_lll) ((cis_lll)->tx.phy)
 #define LLL_CIS_PHY_RX(cis_lll) ((cis_lll)->rx.phy)

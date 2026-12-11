@@ -851,13 +851,12 @@ static void lp_cc_hdt_set(struct ll_conn *conn, struct proc_ctx *ctx)
 	}
 
 	/* Rates received by both the peers, both directions use the highest
-	 * rate, HDT3 and faster rates are emulated using the 4 Mbps radio mode.
+	 * rate.
 	 */
 	ctx->data.cis_create.rates = ull_conn_hdt_rates_get(conn) &
 				     ull_conn_hdt_peer_rx_rates_get(conn);
 	cis->lll.hdt.ri = ull_conn_hdt_ri_get(ctx->data.cis_create.rates);
-	cis->lll.hdt.tx_4m = (cis->lll.hdt.ri > 1U) ? 1U : 0U;
-	cis->lll.hdt.rx_4m = cis->lll.hdt.tx_4m;
+	cis->lll.hdt.ri_rx = cis->lll.hdt.ri;
 
 	/* Packet format 1 with up to the payloads per packet both the peers
 	 * support in each direction.

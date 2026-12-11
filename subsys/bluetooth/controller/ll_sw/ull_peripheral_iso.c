@@ -291,8 +291,7 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if (req->c_phy == PHY_HDT) {
 		/* LL_CIS_REQ [v2] is validated before the CIS is acquired, the
-		 * highest rate in each direction is used, HDT3 and faster
-		 * rates are emulated using the 4 Mbps radio mode.
+		 * highest rate in each direction is used.
 		 */
 		const struct pdu_data_llctrl_cis_req_v2 *req2 = (const void *)req;
 		const uint16_t rates_c_to_p = sys_le16_to_cpu(req2->rates_c_to_p);
@@ -301,8 +300,7 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 		const uint8_t tx_ri = ull_conn_hdt_ri_get(rates_p_to_c & PDU_HDT_RATE_MASK);
 
 		cis->lll.hdt.ri = tx_ri;
-		cis->lll.hdt.tx_4m = (tx_ri > 1U) ? 1U : 0U;
-		cis->lll.hdt.rx_4m = (rx_ri > 1U) ? 1U : 0U;
+		cis->lll.hdt.ri_rx = rx_ri;
 
 		/* Payload Window Sizes validated with the LL_CIS_REQ [v2] */
 		cis->lll.hdt.win_rx = (req2->pws_mic & PDU_CIS_REQ_PWS_C_TO_P_MASK) + 1U;

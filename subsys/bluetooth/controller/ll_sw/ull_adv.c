@@ -1061,7 +1061,6 @@ uint8_t ll_adv_enable(uint8_t enable)
 		conn_lll->hdt.sn = 0U;
 		conn_lll->hdt.nesn = 0U;
 		conn_lll->hdt.ri = 0U;
-		conn_lll->hdt.emu_4m = 0U;
 		conn_lll->hdt.win_tx = 1U;
 		conn_lll->hdt.sent = 0U;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */

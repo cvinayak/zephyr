@@ -17,6 +17,7 @@
 #include "hal/ccm.h"
 #include "hal/radio.h"
 #include "hal/ticker.h"
+#include "hal/radio_hdt.h"
 
 #include "ticker/ticker.h"
 
@@ -543,10 +544,11 @@ void ull_sync_iso_setup(struct ll_sync_iso_set *sync_iso,
 			return;
 		}
 
-		/* HDT4 using the 4 Mbps radio mode when supported, else HDT2 */
-		phy |= IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) ? PHY_4M : 0U;
-
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* HDT4 when supported by the radio, else HDT2 */
+		phy = radio_hdt_phy_get(((radio_hdt_rates_get() & PDU_HDT_RATE_HDT4) != 0U) ?
+					RADIO_HDT_RI_4M : RADIO_HDT_RI_2M);
+
 		util_shpa_from_saa(lll->seed_access_addr, lll->shpa);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 	}

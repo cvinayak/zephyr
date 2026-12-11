@@ -421,15 +421,12 @@ static uint8_t pu_apply_phy_update(struct ll_conn *conn, struct proc_ctx *ctx)
 		lll->hdt.hpa_valid = 1U;
 	}
 
-	/* Both directions use the highest rate received by both the peers, HDT3
-	 * and faster rates are emulated using the 4 Mbps radio mode.
-	 */
+	/* Both directions use the highest rate received by both the peers */
 	if (lll->phy_tx == PHY_HDT) {
 		const uint8_t rates = ull_conn_hdt_rates_get(conn) &
 				      ull_conn_hdt_peer_rx_rates_get(conn);
 
 		lll->hdt.ri = ull_conn_hdt_ri_get(rates);
-		lll->hdt.emu_4m = (lll->hdt.ri > 1U) ? 1U : 0U;
 	}
 
 	/* Packet format 1 with up to the peer's ACL receive window size of

@@ -17,6 +17,7 @@
 #include "hal/ecb.h"
 #include "hal/ccm.h"
 #include "hal/ticker.h"
+#include "hal/radio_hdt.h"
 
 #include "util/util.h"
 #include "util/mem.h"
@@ -173,16 +174,6 @@ static uint8_t default_phy_rx;
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-/* LE HDT PHY rates implemented by the emulation, HDT3 and faster rates use the
- * 4 Mbps radio mode.
- */
-#if defined(CONFIG_BT_CTLR_PHY_4M)
-#define HDT_RATES_SUPPORTED (PDU_HDT_RATE_HDT2 | PDU_HDT_RATE_HDT3 | PDU_HDT_RATE_HDT4 | \
-			     PDU_HDT_RATE_HDT6 | PDU_HDT_RATE_HDT7_5)
-#else /* !CONFIG_BT_CTLR_PHY_4M */
-#define HDT_RATES_SUPPORTED PDU_HDT_RATE_HDT2
-#endif /* !CONFIG_BT_CTLR_PHY_4M */
-
 static uint8_t default_hdt_rates;
 static uint8_t default_hdt_mic_64;
 static uint8_t default_hdt_pkt_fmt;
@@ -1028,9 +1019,9 @@ uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn)
 	uint8_t mask;
 	uint8_t bit;
 
-	rates = conn->hdt_pref.rates & HDT_RATES_SUPPORTED;
+	rates = conn->hdt_pref.rates & radio_hdt_rates_get();
 	if (rates == 0U) {
-		rates = HDT_RATES_SUPPORTED;
+		rates = radio_hdt_rates_get();
 	}
 
 	bit = BIT(find_lsb_set(rates) - 1U);
@@ -3814,15 +3805,18 @@ static uint8_t dle_hdt_update_eff_tx(struct ll_conn *conn)
 	return dle_changed;
 }
 
-/* Local LE HDT PHY data length values, limited by the emulated payload size
- * and the Data PDU buffer sizes.
+/* Local LE HDT PHY data length values, limited by the emulated payload size,
+ * the Data PDU buffer sizes and the air time of the payload at the lowest rate
+ * supported by the radio.
  */
 static void dle_hdt_local_trim(uint16_t *octets, uint16_t *time, uint16_t octets_max)
 {
+	const uint8_t ri = find_lsb_set(radio_hdt_rates_get());
+
 	*octets = CLAMP(*octets, PDU_HDT_DLE_OCTETS_MIN,
 			MIN(octets_max, PDU_HDT_EMU_PAYLOAD_SIZE_MAX));
 	*time = CLAMP(*time, PDU_HDT_DLE_TIME_MIN,
-		      MAX(MIN(PDU_HDT_EMU_MAX_US(*octets), PDU_HDT_DLE_TIME_MAX),
+		      MAX(MIN(radio_hdt_time_get(*octets, ri), PDU_HDT_DLE_TIME_MAX),
 			  PDU_HDT_DLE_TIME_MIN));
 }
 
