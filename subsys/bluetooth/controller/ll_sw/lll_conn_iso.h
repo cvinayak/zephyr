@@ -172,6 +172,17 @@ struct lll_conn_iso_stream {
 #define LLL_CIS_PHY_RX(cis_lll) ((cis_lll)->rx.phy)
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
+/* Channel identifier, from the HPA when the CIS is on the LE HDT PHY, both the
+ * directions of a CIS on the LE HDT PHY use the LE HDT PHY.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_CHAN_ID(cis_lll) (((cis_lll)->tx.phy == PHY_HDT) ? \
+				  lll_chan_id_hpa((cis_lll)->hdt.hpa) : \
+				  lll_chan_id((cis_lll)->access_addr))
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_CHAN_ID(cis_lll) lll_chan_id((cis_lll)->access_addr)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
 #define LLL_CONN_ISO_EVENT_COUNT_MAX BIT64_MASK(39)
 
 struct lll_conn_iso_group {

@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <zephyr/sys/minmax.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/sys/byteorder.h>
 #include <string.h>
 
 #include "hal/ccm.h"
@@ -66,6 +67,14 @@ uint16_t lll_chan_id(uint8_t *access_addr)
 
 	return aa_ms ^ aa_ls;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Channel identifier of an LE HDT PHY CIS or BIS, HPA 39-24 XOR HPA 15-0 */
+uint16_t lll_chan_id_hpa(const uint8_t *hpa)
+{
+	return sys_get_le16(&hpa[3]) ^ sys_get_le16(&hpa[0]);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 /* Refer to Bluetooth Specification v5.2 Vol 6, Part B, Section 4.5.8.3
  * Channel Selection algorithm #2, and Section 4.5.8.3.1 Overview

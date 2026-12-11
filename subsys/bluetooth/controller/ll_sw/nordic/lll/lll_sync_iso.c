@@ -4088,7 +4088,7 @@ static uint16_t bis_aa_get(const struct lll_sync_iso *lll, uint8_t bis, uint8_t 
 		util_bis_hpa_le40(bis, lll->shpa, hpa);
 		(void)memcpy(access_addr, hpa, sizeof(uint32_t));
 
-		return sys_get_le16(&hpa[3]) ^ sys_get_le16(&hpa[0]);
+		return lll_chan_id_hpa(hpa);
 	}
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
