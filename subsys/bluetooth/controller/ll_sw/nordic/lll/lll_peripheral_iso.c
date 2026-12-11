@@ -362,7 +362,7 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 	event_counter = cis_lll->event_count;
 
 	/* Calculate the radio channel to use for ISO event */
-	data_chan_id = lll_chan_id(cis_lll->access_addr);
+	data_chan_id = LLL_CIS_CHAN_ID(cis_lll);
 	data_chan_use = lll_chan_iso_event(event_counter, data_chan_id,
 					   conn_lll->data_chan_map,
 					   conn_lll->data_chan_count,
@@ -638,7 +638,7 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 
 			iter_conn_lll = ull_conn_lll_get(cis_lll->acl_handle);
 			iter_event_counter = cis_lll->event_count;
-			iter_data_chan_id = lll_chan_id(cis_lll->access_addr);
+			iter_data_chan_id = LLL_CIS_CHAN_ID(cis_lll);
 
 			cis_interleaved[cis_chan_idx].id = iter_data_chan_id;
 			cis_interleaved[cis_chan_idx].chan_use =
@@ -1707,7 +1707,7 @@ static void isr_rx(void *param)
 		event_counter = next_cis_lll->event_count;
 
 		/* Calculate the radio channel to use for next CIS ISO event */
-		data_chan_id = lll_chan_id(next_cis_lll->access_addr);
+		data_chan_id = LLL_CIS_CHAN_ID(next_cis_lll);
 		next_chan_use = lll_chan_iso_event(event_counter, data_chan_id,
 						   conn_lll->data_chan_map,
 						   conn_lll->data_chan_count,
@@ -2007,7 +2007,7 @@ static void isr_prepare_subevent_next_cis(void *param)
 	event_counter = cis_lll->event_count;
 
 	/* Calculate the radio channel to use for next CIS ISO event */
-	data_chan_id = lll_chan_id(cis_lll->access_addr);
+	data_chan_id = LLL_CIS_CHAN_ID(cis_lll);
 	next_chan_use = lll_chan_iso_event(event_counter, data_chan_id,
 					   conn_lll->data_chan_map,
 					   conn_lll->data_chan_count,
