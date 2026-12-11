@@ -551,6 +551,13 @@ void ull_sync_iso_setup(struct ll_sync_iso_set *sync_iso,
 
 		util_shpa_from_saa(lll->seed_access_addr, lll->shpa);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
+	} else if (!IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) &&
+		   IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) &&
+		   (phy == PHY_2M) && (bi_size != PDU_BIG_INFO_ENCRYPTED_SIZE)) {
+		/* Unencrypted BIG on the LE 2M PHY received using the Nordic
+		 * proprietary 4 Mbps radio mode.
+		 */
+		phy = PHY_4M;
 	}
 
 	/* Reset ISO create BIG flag in the periodic advertising context */

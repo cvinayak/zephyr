@@ -32,7 +32,7 @@
 #define ADVA_OFFSET   0
 #define TGTA_OFFSET   (ADVA_OFFSET + BDADDR_SIZE)
 
-#define BYTES2US(bytes, phy) (((bytes)<<3)/BIT((PHY_GFSK(phy) & 0x3)>>1))
+#define BYTES2US(bytes, phy) (((bytes)<<3)/BIT(PDU_PHY_RATE_SHIFT(PHY_GFSK(phy))))
 
 /* Advertisement channel minimum payload size */
 #define PDU_AC_PAYLOAD_SIZE_MIN 1
@@ -275,11 +275,18 @@
 #define PHY_LL(phy)            ((((phy) & PHY_HDT) != 0U) ? PHY_HDT : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)
-#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#elif defined(CONFIG_BT_CTLR_PHY_4M)
+#define PHY_GFSK(phy)          (phy)
+/* Link Layer PHY of a BIG radio PHY, a BIG on the LE 2M PHY is transmitted and
+ * received using the Nordic proprietary 4 Mbps radio mode.
+ */
+#define PHY_LL(phy)            (((phy) == PHY_4M) ? PHY_2M : (phy))
+#define PDU_HDT_EXTRA(phy)     0U
+#else /* !CONFIG_BT_CTLR_PHY_HDT && !CONFIG_BT_CTLR_PHY_4M */
 #define PHY_GFSK(phy)          (phy)
 #define PHY_LL(phy)            (phy)
 #define PDU_HDT_EXTRA(phy)     0U
-#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+#endif /* !CONFIG_BT_CTLR_PHY_HDT && !CONFIG_BT_CTLR_PHY_4M */
 
 /* Macros for getting/setting did/sid from pdu_adv_adi */
 #define PDU_ADV_ADI_DID_GET(adi) ((adi)->did_sid_packed[0] | \

@@ -812,6 +812,15 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 		if (phy == 0U) {
 			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 		}
+
+		/* Unencrypted BIG on the LE 2M PHY transmitted using the Nordic
+		 * proprietary 4 Mbps radio mode, BIGInfo and HCI report LE 2M.
+		 */
+		if (!IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) &&
+		    IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) &&
+		    ((phy & PHY_2M) != 0U) && (encryption == 0U)) {
+			phy = PHY_4M;
+		}
 	}
 
 	/* Check if free BISes available */

@@ -788,6 +788,11 @@ config BT_CTLR_PHY_4M
 	  selected only when both the peers support it. Host requests the PHY using bit 3 of
 	  the HCI LE Set PHY command preferred PHY fields.
 
+	  When BT_CTLR_PHY_HDT is disabled, an unencrypted BIG created or synchronized on the
+	  LE 2M PHY is transmitted and received using the 4 Mbps radio mode, while the BIGInfo
+	  and the HCI events report the LE 2M PHY. Such a BIG interoperates only with Controllers
+	  using the same deviation from the Bluetooth Core Specification.
+
 config BT_CTLR_PHY_HDT
 	bool "LE HDT PHY Support [EXPERIMENTAL]"
 	depends on BT_CTLR_PHY && BT_CTLR_PHY_2M && BT_CTLR_PHY_HDT_SUPPORT
