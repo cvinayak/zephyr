@@ -11,8 +11,9 @@ tests:
     sysbuild: true
     extra_args:
       - CONF_FILE=${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/prj.conf
-      - EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-bt_ll_sw_split.conf"
-      - platform:nrf5340bsim/nrf5340/cpuapp:EXTRA_CONF_FILE=""
+      - EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-bt_ll_sw_split.conf;${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-hdt.conf"
+      - platform:nrf5340bsim/nrf5340/cpuapp:EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-hdt.conf"
+      - platform:nrf5340bsim/nrf5340/cpuapp:SB_CONFIG_NET_CORE_PHY_HDT=y
     harness: bsim
     harness_config:
       fixture: bsim_multi_test
@@ -23,4 +24,6 @@ tests:
       - application: sample.bluetooth.audio.bap_broadcast_source.sequential.bsim
         path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
       - application: sample.bluetooth.audio.bap_broadcast_source.scanning.bsim
+        path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
+      - application: sample.bluetooth.audio.bap_broadcast_source.hdt.bsim
         path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/

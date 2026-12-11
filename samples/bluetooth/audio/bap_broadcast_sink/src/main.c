@@ -1356,12 +1356,29 @@ static void stream_disconnected_cb(struct bt_bap_stream *bap_stream, uint8_t rea
 		printk("Failed to take sem_stream_connected: %d\n", err);
 	}
 }
+static const char *qos_phy2str(uint8_t phy)
+{
+	switch (phy) {
+	case BT_BAP_QOS_CFG_1M:
+		return "LE 1M";
+	case BT_BAP_QOS_CFG_2M:
+		return "LE 2M";
+	case BT_BAP_QOS_CFG_CODED:
+		return "LE Coded";
+	case BT_BAP_QOS_CFG_HDT:
+		return "LE HDT";
+	default:
+		return "Unknown";
+	}
+}
+
 static void stream_started_cb(struct bt_bap_stream *bap_stream)
 {
 	struct bt_iso_info info;
 	int err;
 
-	printk("Stream %p started\n", bap_stream);
+	printk("Stream %p started on %s PHY\n", bap_stream,
+	       (bap_stream->qos != NULL) ? qos_phy2str(bap_stream->qos->phy) : "Unknown");
 
 	err = bt_iso_chan_get_info(bap_stream->iso, &info);
 	if (err == 0) {

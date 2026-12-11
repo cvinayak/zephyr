@@ -24,6 +24,10 @@ if(SB_CONFIG_NET_CORE_IMAGE_HCI_IPC)
   set_config_bool(${NET_APP} CONFIG_BT_CTLR_ASSERT_HANDLER n)
   set_config_bool(${NET_APP} CONFIG_BT_CTLR_ASSERT_OPTIMIZE_FOR_SIZE n)
 
+  if(SB_CONFIG_NET_CORE_PHY_HDT)
+    set_config_bool(${NET_APP} CONFIG_BT_CTLR_PHY_HDT y)
+  endif()
+
   native_simulator_set_child_images(${DEFAULT_IMAGE} ${NET_APP})
 endif()
 

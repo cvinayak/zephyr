@@ -15,3 +15,10 @@ config NET_CORE_IMAGE_HCI_IPC
 	bool "HCI IPC image on network core"
 	default y
 	depends on NET_CORE_BOARD != ""
+
+config NET_CORE_PHY_HDT
+	bool "LE HDT PHY in the HCI IPC Controller image"
+	depends on NET_CORE_IMAGE_HCI_IPC
+	help
+	  Enable the LE HDT PHY in the Zephyr Controller of the network core
+	  image, used with the USE_PHY_HDT application option.
