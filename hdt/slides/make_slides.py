@@ -987,10 +987,10 @@ def slide_status(prs):
         "Fix Peripheral lock step, PHY latched per connection event",
         "M9d ACL PF1, payload windows 2..4 (feature bit 82)",
         "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
+        "All bsim targets: nRF52, nRF5340 app/net, nRF54L15 (no S1)",
     ]
-    tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.throughput_hdt_pf1",
-             "bluetooth.controller.cis.hdt", "bluetooth.controller.cis.hdt_pf1",
-             "bluetooth.controller.cis.hdt_pf1_mixed_sdu"]
+    tests = ["throughput_hdt, throughput_hdt_pf1",
+             "cis.hdt, cis.hdt_pf1, cis.hdt_pf1_mixed_sdu"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
