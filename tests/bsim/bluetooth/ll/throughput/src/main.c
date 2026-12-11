@@ -29,7 +29,14 @@
  * peripheral sample is referenced using a pointer and the pointer will be used
  * to setup the throughput measurement countdown.
  */
-#if defined(CONFIG_TEST_HDT_PACKET_FORMAT_1)
+#if defined(CONFIG_TEST_HDT_PACKET_FORMAT_1) && defined(CONFIG_SOC_COMPATIBLE_NRF54LX)
+/* The peripheral completes its count after the central's last one second
+ * measurement and before the central completes its count, so that neither
+ * measurement includes a duration with only one of the devices writing.
+ */
+#define COUNT_CENTRAL    20000U
+#define COUNT_PERIPHERAL 20190U
+#elif defined(CONFIG_TEST_HDT_PACKET_FORMAT_1)
 /* As below, the peripheral completes its count within the time the central
  * waits after completing its count.
  */
