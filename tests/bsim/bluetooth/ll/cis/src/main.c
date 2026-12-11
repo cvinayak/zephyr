@@ -103,16 +103,38 @@ static bt_addr_le_t peer_addr;
 /* 2 SDUs per ISO interval, transmitted as 2 payloads in a packet format 1
  * packet, each payload a lot shorter than the Max_PDU.
  */
-#define SDU_SIZE            60U
 #define HDT_PF1_SDU_INTERVAL_US (ISO_INTERVAL_US / 2U)
 #define HDT_PF1_ISO_INTERVAL (ISO_INTERVAL_US / 1250U)
 #define HDT_PF1_BN          2U
 #define HDT_PF1_MAX_PDU     200U
+#define HDT_PF1_SDU_SHORT   60U
+#if defined(CONFIG_TEST_HDT_PF1_MIXED_SDU)
+/* Every fourth SDU is as long as the Max_PDU, does not fit in a packet format
+ * 1 packet with another payload, and the CIS event falls back to one payload
+ * per packet.
+ */
+#define SDU_SIZE            HDT_PF1_MAX_PDU
+#else /* !CONFIG_TEST_HDT_PF1_MIXED_SDU */
+#define SDU_SIZE            HDT_PF1_SDU_SHORT
+#endif /* !CONFIG_TEST_HDT_PF1_MIXED_SDU */
 #else /* !CONFIG_TEST_USE_HDT_PF1 */
 #define SDU_SIZE            120U
 #endif /* !CONFIG_TEST_USE_HDT_PF1 */
 NET_BUF_POOL_FIXED_DEFINE(tx_pool, CONFIG_BT_ISO_TX_BUF_COUNT, BT_ISO_SDU_BUF_SIZE(SDU_SIZE),
 			  CONFIG_BT_CONN_TX_USER_DATA_SIZE, NULL);
+
+static uint16_t sdu_len_get(uint16_t seq_num)
+{
+#if defined(CONFIG_TEST_HDT_PF1_MIXED_SDU)
+	if ((seq_num & 0x3U) != 0x3U) {
+		return HDT_PF1_SDU_SHORT;
+	}
+#endif /* CONFIG_TEST_HDT_PF1_MIXED_SDU */
+
+	ARG_UNUSED(seq_num);
+
+	return SDU_SIZE;
+}
 
 static bool data_cb(struct bt_data *data, void *user_data)
 {
@@ -302,6 +324,11 @@ static void iso_recv(struct bt_iso_chan *chan, const struct bt_iso_recv_info *in
 			}
 			expected_seq_num[index] = seq_num;
 			offset_seq_num[index] = info->seq_num - seq_num;
+		}
+
+		if (IS_ENABLED(CONFIG_TEST_USE_HDT_PF1) && (buf->len != sdu_len_get(seq_num))) {
+			FAIL("ISO data length mismatch, seq_num %u expected %u actual %u\n",
+			     seq_num, sdu_len_get(seq_num), buf->len);
 		}
 
 		expected_seq_num[index] += 1U;
@@ -643,7 +670,7 @@ static void test_cis_central(void)
 
 				net_buf_reserve(buf, BT_ISO_CHAN_SEND_RESERVE);
 				sys_put_le16(seq_num, iso_data);
-				net_buf_add_mem(buf, iso_data, sizeof(iso_data));
+				net_buf_add_mem(buf, iso_data, sdu_len_get(seq_num));
 
 				ret = k_sem_take(&sem_iso_data, K_MSEC(BUF_ALLOC_TIMEOUT));
 				if (ret) {
@@ -868,7 +895,7 @@ static void test_cis_peripheral(void)
 
 				net_buf_reserve(buf, BT_ISO_CHAN_SEND_RESERVE);
 				sys_put_le16(seq_num, iso_data);
-				net_buf_add_mem(buf, iso_data, sizeof(iso_data));
+				net_buf_add_mem(buf, iso_data, sdu_len_get(seq_num));
 
 				ret = k_sem_take(&sem_iso_data, K_MSEC(BUF_ALLOC_TIMEOUT));
 				if (ret) {
