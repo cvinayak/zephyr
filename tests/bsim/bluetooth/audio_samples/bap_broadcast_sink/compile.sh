@@ -19,8 +19,12 @@ if [ "${BOARD_TS}" == "nrf5340bsim_nrf5340_cpuapp" ]; then
     sysbuild=1 compile
   app=${SOURCE_SAMPLE} conf_overlay=overlay-scan.conf \
     sysbuild=1 compile
+  app=${SOURCE_SAMPLE} conf_overlay=overlay-hdt.conf \
+    cmake_extra_args=-DSB_CONFIG_NET_CORE_PHY_HDT=y sysbuild=1 compile
   app=tests/bsim/bluetooth/audio_samples/bap_broadcast_sink sysbuild=1 \
     conf_file=${ZEPHYR_BASE}/${SINK_SAMPLE}/prj.conf \
+    conf_overlay=${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-hdt.conf \
+    cmake_extra_args=-DSB_CONFIG_NET_CORE_PHY_HDT=y \
     exe_name=bs_${BOARD_TS}_${app}_prj_conf sysbuild=1 compile
 else
   app=${SOURCE_SAMPLE} \
@@ -32,9 +36,12 @@ else
   app=${SOURCE_SAMPLE} \
     conf_overlay='overlay-bt_ll_sw_split.conf;overlay-scan.conf' \
     exe_name=bs_${BOARD_TS}_${app}_prj_conf_overlay-scan_conf sysbuild=1 compile
+  app=${SOURCE_SAMPLE} \
+    conf_overlay='overlay-bt_ll_sw_split.conf;overlay-hdt.conf' \
+    exe_name=bs_${BOARD_TS}_${app}_prj_conf_overlay-hdt_conf sysbuild=1 compile
   app=tests/bsim/bluetooth/audio_samples/bap_broadcast_sink \
     conf_file=${ZEPHYR_BASE}/${SINK_SAMPLE}/prj.conf \
-    conf_overlay=${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-bt_ll_sw_split.conf \
+    conf_overlay="${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-bt_ll_sw_split.conf;${ZEPHYR_BASE}/${SINK_SAMPLE}/overlay-hdt.conf" \
     exe_name=bs_${BOARD_TS}_${app}_prj_conf sysbuild=1 compile
 fi
 

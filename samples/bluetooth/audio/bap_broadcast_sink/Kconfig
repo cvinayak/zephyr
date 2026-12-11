@@ -139,6 +139,23 @@ config INFO_REPORTING_INTERVAL
 	  Determines how often information about received data is logged.
 	  Set to 0 to disable reporting.
 
+config USE_PHY_HDT
+	bool "Receive on the LE HDT PHY [EXPERIMENTAL]"
+	select EXPERIMENTAL
+	help
+	  Enable the LE HDT PHY in the Zephyr Controller, so that a BIG on the
+	  LE HDT PHY is received in addition to a BIG on the LE 1M, 2M or Coded
+	  PHY; the PHY is the one in the BIGInfo of the synchronized
+	  Broadcaster. On nRF54L Series the HDT4 rate (Nordic proprietary
+	  4 Mbps radio mode) is received, otherwise the HDT2 rate. Encrypted
+	  BIGs on the LE HDT PHY are not supported.
+
+configdefault BT_CTLR_PHY_HDT
+	default y if USE_PHY_HDT
+
+configdefault BT_CTLR_PHY_4M
+	default y if USE_PHY_HDT
+
 # Source common USB sample options used to initialize new experimental USB device stack.
 # The scope of these options is limited to USB samples in project tree,
 # you cannot use them in your own application.

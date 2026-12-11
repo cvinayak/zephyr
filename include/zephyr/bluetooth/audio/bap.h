@@ -205,7 +205,7 @@ enum {
 	BT_BAP_QOS_CFG_2M = BIT(1U),
 	/** LE Coded PHY */
 	BT_BAP_QOS_CFG_CODED = BIT(2U),
-	/** LE HDT PHY, Broadcast Source only */
+	/** LE HDT PHY, Broadcast Source and Broadcast Sink only */
 	BT_BAP_QOS_CFG_HDT = BIT(5U),
 };
 
@@ -264,8 +264,8 @@ struct bt_bap_qos_cfg {
 		 * @brief PHY
 		 *
 		 * Allowed values are @ref BT_BAP_QOS_CFG_1M, @ref BT_BAP_QOS_CFG_2M and
-		 * @ref BT_BAP_QOS_CFG_CODED. A Broadcast Source also allows
-		 * @ref BT_BAP_QOS_CFG_HDT.
+		 * @ref BT_BAP_QOS_CFG_CODED. A Broadcast Source also allows, and a
+		 * Broadcast Sink also reports, @ref BT_BAP_QOS_CFG_HDT.
 		 */
 		uint8_t phy;
 
