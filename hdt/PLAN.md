@@ -169,7 +169,9 @@ Portion in packet format 1, payloads split into blocks on Tx, MIC.
 - [x] M9e: CIS packet format 1 and payload windows 2..4 in LL_CIS_REQ
       [v2]; HDT rates and windows set when LL_CIS_REQ is encoded. Bsim
       `bluetooth.controller.cis.hdt_pf1` (BN 2, SDU interval half the ISO
-      interval, 2 payloads per PF1 packet)
+      interval, 2 payloads per PF1 packet) and
+      `bluetooth.controller.cis.hdt_pf1_mixed_sdu` (every fourth SDU of
+      Max_PDU length, PF0 with one payload per packet when it does not fit)
 - [ ] M9c: Link Quality Feedback (`LL_HDT_LQF_REPORTING_IND`, feature bit 83)
 
 ### M10: Encryption

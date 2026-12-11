@@ -738,6 +738,105 @@ def slide_pf1_cig_timing(prs):
     ], size=12)
 
 
+def slide_pf1_extra_payloads(prs):
+    s = new_slide(prs, "HDT packet format 1: extra payloads on air (CIS, BN = 2)")
+    text(s, 0.3, 0.92, 12.7, 0.3,
+         "One CIS, Central to Peripheral, ISO_Interval 10 ms, SDU_Interval 5 ms, BN 2, "
+         "NSE 2, Max_PDU 200, as in cis.hdt_pf1_mixed_sdu. Not to scale.",
+         size=12, color=DGREY)
+    lanes = ["Host / HCI (C)", "ULL ISO-AL (C)", "LLL (C)", "C TX", "P TX", "LLL (P)",
+             "ULL / HCI (P)"]
+    y0, lh, ch = 1.62, 0.44, 0.38
+    ly = {lab: y0 + i * lh for i, lab in enumerate(lanes)}
+    for lab, yy in ly.items():
+        text(s, 0.3, yy, 1.5, ch, lab, size=11, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    ev = (3.0, 7.6)
+    se_w, ifs = 1.9, 0.2
+    y_end = ly[lanes[-1]] + ch + 0.04
+    for tx, lab in ((ev[0], "event k anchor"), (ev[1], "event k+1 anchor"),
+                    (12.2, "event k+2 anchor")):
+        line(s, tx, 1.25, tx, y_end, color=NAVY, width=1, tail=False,
+             dash=MSO_LINE_DASH_STYLE.DASH)
+    text(s, ev[0], 1.25, 2 * se_w, 0.3, "CIS event k: n, n+1 fit, PF1 in SE1",
+         size=11, bold=True, color=NAVY, align=PP_ALIGN.CENTER)
+    text(s, ev[1], 1.25, 2 * se_w, 0.3, "CIS event k+1: n+3 does not fit, PF0",
+         size=11, bold=True, color=RED, align=PP_ALIGN.CENTER)
+
+    def b(lane, x0, x1, lab, fill=LBLUE, **kw):
+        box(s, x0, ly[lane], x1 - x0, ch, lab, fill=fill, size=9, **kw)
+
+    # Event k: payloads n and n+1 (60 octets each) in one PF1 packet
+    b("Host / HCI (C)", 1.85, 2.95, "SDU n, n+1 (60)")
+    b("ULL ISO-AL (C)", 1.85, 2.95, "payloads n, n+1")
+    b("LLL (C)", 1.85, 2.95, "prepare:\nPF1, cnt 2", fill=ORANGE)
+    c0 = ev[0]
+    b("C TX", c0, c0 + 1.0, "PF1 [n | n+1]", fill=GREEN, bold=True)
+    b("P TX", c0 + 1.0 + ifs, c0 + 1.5 + ifs, "ack 2", fill=GREEN)
+    b("LLL (P)", c0 + 1.0, c0 + 2.2, "RX ISR: 2 new,\nenqueue n+1", fill=ORANGE)
+    b("LLL (C)", c0 + 1.5 + ifs, c0 + 2.9, "RX ISR: acks 2,\nbn_curr + 2, CIE",
+      fill=ORANGE)
+    b("C TX", c0 + se_w, c0 + 2 * se_w, "SE2 not used (CIE)", fill=None, dash=True,
+      color=DGREY)
+    b("ULL / HCI (P)", c0 + 2.3, c0 + 3.7, "ISO-AL rx: SDU n, n+1")
+
+    # Event k+1: payloads n+2 (60) and n+3 (200) do not fit together
+    b("Host / HCI (C)", 6.85, 7.55, "SDU n+2,\nn+3 (200)")
+    b("ULL ISO-AL (C)", 6.85, 7.55, "payloads\nn+2, n+3")
+    b("LLL (C)", 6.85, 7.55, "prep: PF0", fill=ORANGE)
+    c1 = ev[1]
+    b("C TX", c1, c1 + 0.5, "PF0 n+2", fill=LBLUE)
+    b("P TX", c1 + 0.5 + ifs, c1 + 1.0 + ifs, "ack")
+    b("LLL (C)", c1 + 1.0 + ifs, c1 + se_w, "RX ISR, TX\nbuild SE2", fill=ORANGE)
+    b("C TX", c1 + se_w, c1 + se_w + 1.3, "PF0 n+3 (200)", fill=LBLUE)
+    b("P TX", c1 + se_w + 1.3 + ifs, c1 + se_w + 1.8 + ifs, "ack")
+    b("LLL (P)", c1 + 0.5, c1 + 1.2, "RX ISR", fill=ORANGE)
+    b("LLL (P)", c1 + se_w + 1.3, c1 + se_w + 2.0, "RX ISR", fill=ORANGE)
+    b("ULL / HCI (P)", c1 + 1.0, c1 + 2.4, "SDU n+2")
+    b("ULL / HCI (P)", c1 + se_w + 2.0, 13.0, "SDU n+3")
+
+    # PDU structure of the PF1 packet in event k
+    py = 5.02
+    text(s, 0.3, py - 0.3, 9.0, 0.28,
+         "PF1 packet of event k SE1 (octets, not to scale)", size=12, bold=True,
+         color=NAVY)
+    fields = [("Preamble\n+ AA", 0.8, GREY), ("Control Hdr\n8, HEC-C", 1.05, LBLUE),
+              ("Initial 1\nSN = n", 0.85, GREEN), ("TxPayload\nMap", 0.85, GREEN),
+              ("LL Dsc n\nlen 60", 0.85, GREEN), ("LL Dsc n+1\nlen 60", 0.95, GREEN),
+              ("HEC-P\n24 bit", 0.7, GREEN), ("Block n\n60", 0.9, WHITE),
+              ("CRC32", 0.6, ORANGE), ("Block n+1\n60", 0.9, WHITE),
+              ("CRC32", 0.6, ORANGE)]
+    x = 0.3
+    for lab, w, fill in fields:
+        box(s, x, py, w, 0.55, lab, fill=fill, size=9)
+        x += w
+    text(s, x + 0.1, py - 0.05, 13.0 - x - 0.1, 0.7, [
+        ("Fits: PF1 length <= PF0 length with Max_PDU (200), subevent unchanged.",
+         {"color": BLACK}),
+        ("Event k+1: n+2 (60) + n+3 (200) is longer, one payload per packet.",
+         {"color": RED}),
+    ], size=10)
+
+    text(s, 0.3, 5.65, 6.4, 1.8, [
+        ("Scheduling", {"bold": True, "color": NAVY}),
+        ("Prepare builds SE1 with payload bn_curr and, while it fits, the next "
+         "payloads of the event up to the Payload Window Size.", {"space": 3}),
+        ("Cumulative NESN acks both: bn_curr + 2, CIE closes the event and SE2 is "
+         "not used.", {"space": 2}),
+        ("Not fitting: PF0, the second payload is sent in the next subevent as "
+         "with BN payloads in NSE subevents.", {"space": 2}),
+    ], size=11)
+    text(s, 6.85, 5.65, 6.2, 1.8, [
+        ("Execution contexts", {"bold": True, "color": NAVY}),
+        ("Host thread: SDUs over HCI. ULL mayfly: ISO-AL fragmentation into "
+         "payloads per payload number.", {"space": 3}),
+        ("LLL prepare / RX ISR (C): lll_hdt_cis_tx_pkt_set builds the next TX; ack "
+         "extra advances SN and bn_curr.", {"space": 2}),
+        ("RX ISR (P): parse in T_IFS, first payload as the CIS PDU, rx extra "
+         "payloads enqueued, one Rx buffer each; ULL ISO-AL reassembles to HCI.",
+         {"space": 2}),
+    ], size=11)
+
+
 def _msc_frame(s):
     lanes = {"CH": 0.95, "CC": 4.3, "AIR": 6.67, "PC": 9.05, "PH": 12.4}
     names = {"CH": "Central Host", "CC": "Central Controller", "AIR": "(air)",
@@ -890,7 +989,8 @@ def slide_status(prs):
         "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
     ]
     tests = ["bluetooth.controller.throughput_hdt", "bluetooth.controller.throughput_hdt_pf1",
-             "bluetooth.controller.cis.hdt", "bluetooth.controller.cis.hdt_pf1"]
+             "bluetooth.controller.cis.hdt", "bluetooth.controller.cis.hdt_pf1",
+             "bluetooth.controller.cis.hdt_pf1_mixed_sdu"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
@@ -921,6 +1021,7 @@ def main():
     slide_cpu(prs)
     slide_pf1_acl_timing(prs)
     slide_pf1_cig_timing(prs)
+    slide_pf1_extra_payloads(prs)
     slide_pf1_acl_msc(prs)
     slide_pf1_cig_msc(prs)
     slide_status(prs)
