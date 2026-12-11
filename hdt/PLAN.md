@@ -172,6 +172,12 @@ Portion in packet format 1, payloads split into blocks on Tx, MIC.
       interval, 2 payloads per PF1 packet) and
       `bluetooth.controller.cis.hdt_pf1_mixed_sdu` (every fourth SDU of
       Max_PDU length, PF0 with one payload per packet when it does not fit)
+- [x] HDT bsim tests on all bsim targets: throughput HDT and HDT PF1 on
+      nrf52_bsim, nrf5340bsim cpuapp (net core HDT via sysbuild
+      `SB_CONFIG_TEST_HDT`, `SB_CONFIG_TEST_HDT_PACKET_FORMAT_1`) and
+      cpunet, nrf54l15bsim cpuapp; CIS HDT tests on the CIS suite
+      platforms (nrf52_bsim, nrf5340bsim cpunet). Fixed the HDT radio
+      header without the S1 octet (`BT_CTLR_DATA_HEADER_OCTET3=n`, nRF54L)
 - [ ] M9c: Link Quality Feedback (`LL_HDT_LQF_REPORTING_IND`, feature bit 83)
 
 ### M10: Encryption

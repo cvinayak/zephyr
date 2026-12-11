@@ -324,6 +324,22 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   sends every fourth SDU with 200 octets (Max_PDU), so the events with it
   use PF0 with one payload per subevent; receivers check SDU lengths.
 
+### bsim targets
+
+- Radio RAM header is S0, LEN and the S1 placeholder only with
+  `OCTET3_LEN` 1 (`pdu_vendor.h`); nRF54L builds without it, so
+  `LLL_HDT_PKT_RADIO_HDR_SIZE` is `2U + OCTET3_LEN` and the S1 octet is
+  cleared only when present. Writing it unconditionally overwrote the
+  first Control Header octet, failing HPA-A / HEC-C on the peer.
+- nRF5340 cpuapp: the throughput test's `sysbuild.cmake` appends
+  `overlay-hdt-bt_ll_sw_split.conf` (and the PF1 one) to the hci_ipc
+  configuration when `SB_CONFIG_TEST_HDT` (`_PACKET_FORMAT_1`) is set.
+- Throughput pass check needs the last 1 s measurement of each role to
+  cover a period with both writing; on nRF54L the HDT PHY update lands
+  later, so PF1 uses a smaller peripheral count there.
+- bsim scripts derive `BOARD_TS` from `BOARD`; set `BOARD` when running
+  `tests_scripts/*.sh` manually for a non nrf52 target.
+
 ## Risks
 
 - CPU time in `lll_conn_isr_rx` within tIFS (150 us): RX CRC32 plus TX
