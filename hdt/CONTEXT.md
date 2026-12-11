@@ -208,7 +208,8 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   (`ull_conn_hdt_pref_init()` in `ull_central.c`/`ull_adv.c`) and by
   `HCI_LE_Set_PHY` with HDT (`ll_phy_hdt_opts_set()`).
 - `ull_conn_hdt_rates_get()` returns the contiguous rates from the lowest
-  among implemented (`HDT_RATES_SUPPORTED`, HDT2 only) and preferred.
+  among the radio's (`radio_hdt_rates_get()`, HDT2, or HDT2..7.5 with
+  `CONFIG_BT_CTLR_PHY_4M`) and preferred.
 - Procedure `PROC_HDT_CONFIG` in `ull_llcp_common.c`; local values built by
   `hdt_cfg_local_get()` into `ctx->data.hdt_cfg`; peer values in
   `conn->llcp.hdt_cfg` (`valid` set by REQ, RSP or `LL_UNKNOWN_RSP`).
@@ -225,7 +226,7 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   PHY_S is ignored, the REQ's `ctx->data.dle.phy_s` decides.
 - `lll->dle_hdt` {local, remote, eff}; init in `dle_hdt_init()`: local is
   max supported (242 / 1064 us emulated), remote refConnDflt 256 / 1178.
-  Eff floor 27 octets / 265 us. `PDU_HDT_EMU_MAX_US()` gives the time.
+  Eff floor 27 octets / 265 us. `radio_hdt_time_get(octets, lowest RI)` gives the time.
 - `ull_dle_update_eff*_phy_s()` dispatch on PHY_S; DLE procedure in
   `ull_llcp_common.c` passes `ctx->data.dle.phy_s` everywhere. An HDT DLE
   needs `feature_peer_hdt`; UNKNOWN_RSP/REJECT just completes it.
@@ -249,11 +250,16 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   data.
 - Rates: highest rate received by both peers, at the ACL PHY update instant
   and from the `LL_CIS_REQ` [v2] Rates; `hdt.ri` goes in the packet header.
-  HDT3+ uses the 4M radio mode (`hdt.emu_4m`, `PHY_HDT_RADIO()`), HDT2 2M.
+  The LL stores only the RI (ACL `hdt.ri`, CIS `hdt.ri` Tx and `hdt.ri_rx`).
+  The radio HAL maps RI to the radio PHY (`radio_hdt_phy_get()`: HDT3+ on the
+  4M radio mode when enabled, else 2M) and air time (`radio_hdt_time_get()`).
+  The BIG uses HDT4 when `radio_hdt_rates_get()` has it, else HDT2.
+- CIS channel identifier on HDT is HPA[39:24] ^ HPA[15:0]
+  (`lll_chan_id_hpa()`, `LLL_CIS_CHAN_ID()`), as for BIS.
 - ULL applies the PHY update instant while the previous LLL event may still
   run. `lll_conn_phy_event_latch()`, called in the Central and Peripheral
-  `prepare_cb` after `lll_conn_prepare_reset()`, copies `phy_tx`, `phy_rx`,
-  `emu_4m` and `ri` into `hdt.*_event`. `LLL_CONN_PHY_TX/RX()` and
+  `prepare_cb` after `lll_conn_prepare_reset()`, copies the radio PHYs
+  (`radio_hdt_phy_get(ri)` for HDT) and `ri` into `hdt.*_event`. `LLL_CONN_PHY_TX/RX()` and
   `LLL_CONN_PHY_TX_HDT/RX_HDT()` use the latched values; so does
   `ull_conn_lll_max_tx_octets_get()`.
 - ULL-written and LLL-written `hdt` bit-fields are separated by `:0` in
