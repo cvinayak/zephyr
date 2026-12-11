@@ -18,6 +18,7 @@
 #include "hal/cpu.h"
 #include "hal/ccm.h"
 #include "hal/radio.h"
+#include "hal/radio_hdt.h"
 #include "hal/radio_df.h"
 
 #include "util/util.h"
@@ -61,8 +62,8 @@ static void isr_tx_deferred_set(void *param);
 static void empty_tx_init(void);
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
-static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hdr);
+static enum radio_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct radio_hdt_hdr *hdr);
 static void hdt_tx_ack(struct lll_conn *lll, uint8_t len);
 static void hdt_rx_enqueue(struct lll_conn *lll);
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
@@ -107,7 +108,7 @@ static uint8_t mic_state;
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 /* Received NESN and SN fields, and whether short format was received */
-static struct lll_hdt_hdr hdt_rx_hdr;
+static struct radio_hdt_hdr hdt_rx_hdr;
 static bool hdt_rx_fmt_err;
 
 /* Received payload ExpectedPayloadNumber is payload P+hdt_rx_k, followed by
@@ -119,7 +120,7 @@ static uint8_t hdt_rx_n;
 static uint8_t hdt_rx_extra;
 
 /* Tx nodes acknowledged by payloads CurrentPayloadNumber + 1 onwards */
-static struct node_tx *hdt_tx_release[LLL_HDT_WIN_MAX - 1U];
+static struct node_tx *hdt_tx_release[RADIO_HDT_WIN_MAX - 1U];
 static uint8_t hdt_tx_release_cnt;
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 
@@ -493,13 +494,13 @@ void lll_conn_isr_rx(void *param)
 	hdt_rx_extra = 0U;
 	hdt_tx_release_cnt = 0U;
 	if (crc_ok && LLL_CONN_PHY_RX_HDT(lll)) {
-		enum lll_hdt_rx_result result;
+		enum radio_hdt_rx_result result;
 
 		/* Check HPA-A, HEC-C and CRC-32, and convert to Data PDU */
 		result = hdt_rx_pkt_parse(lll, pdu_data_rx);
-		if (result == LLL_HDT_RX_INVALID) {
+		if (result == RADIO_HDT_RX_INVALID) {
 			crc_ok = 0U;
-		} else if (result == LLL_HDT_RX_FMT_ERR) {
+		} else if (result == RADIO_HDT_RX_FMT_ERR) {
 			hdt_rx_fmt_err = true;
 		}
 	}
@@ -1081,11 +1082,8 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 	if (0) {
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	} else if ((phy & PHY_HDT) != 0U) {
-		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
-				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_DC, PHY_GFSK(phy),
-							 RADIO_PKT_CONF_CTE_DISABLED));
-
-		radio_pkt_rx_set(lll_hdt_rx_pkt_get());
+		radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_DC, phy);
+		radio_hdt_rx_pkt_set();
 #endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (lll->enc_rx) {
@@ -1146,7 +1144,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 		const bool is_null = (lll->empty != 0U) || (lll->hdt.held != 0U);
 		/* Flow control STOP sent while no Rx buffer is available */
 		const bool stop = (ull_pdu_rx_alloc_peek(3) == NULL);
-		struct lll_hdt_hdr hdr = {
+		struct radio_hdt_hdr hdr = {
 			.cnt = 1U,
 			.nesn = lll->hdt.nesn,
 			.sn = lll->hdt.sn,
@@ -1154,7 +1152,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 			.len = pdu_data_tx->len,
 			.md_cie = pdu_data_tx->md,
 			.ri = lll->hdt.ri_event,
-			.snr = LLL_HDT_SNR_NONE,
+			.snr = RADIO_HDT_SNR_NONE,
 			.stop = stop ? 1U : 0U,
 		};
 
@@ -1185,14 +1183,8 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 			}
 		}
 
-		lll_hdt_tx_pkt_build(lll->hdt.hpa, lll->crc_init, &hdr,
-				     pdu_data_tx->lldata);
-
-		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
-				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_DC, PHY_GFSK(phy),
-							 RADIO_PKT_CONF_CTE_DISABLED));
-
-		radio_pkt_tx_set(lll_hdt_tx_pkt_get());
+		radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_DC, phy);
+		radio_hdt_tx_pkt_set(lll->hdt.hpa, lll->crc_init, &hdr, pdu_data_tx->lldata);
 
 		return;
 	}
@@ -1478,12 +1470,12 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 		/* Acknowledged payloads are bounded by the payloads sent,
 		 * win_tx can have been reduced since they were sent.
 		 */
-		const uint8_t win = LLL_CONN_PHY_TX_HDT(lll) ? LLL_HDT_WIN_MAX : 1U;
+		const uint8_t win = LLL_CONN_PHY_TX_HDT(lll) ? RADIO_HDT_WIN_MAX : 1U;
 		uint8_t ack_mask;
 
 		if (hdt_rx_fmt_err ||
 		    (lll_hdt_rx_ack_get(&hdt_rx_hdr, win, lll->hdt.sn, lll->hdt.sent, &ack_cnt,
-					&ack_mask) != LLL_HDT_RX_VALID)) {
+					&ack_mask) != RADIO_HDT_RX_VALID)) {
 			/* Invalid Packet Format, close the event and
 			 * terminate the connection.
 			 */
@@ -1768,19 +1760,19 @@ static void empty_tx_init(void)
 }
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
+static enum radio_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
 {
-	struct lll_hdt_hdr *hdr = &hdt_rx_hdr;
-	enum lll_hdt_rx_result result;
+	struct radio_hdt_hdr *hdr = &hdt_rx_hdr;
+	enum radio_hdt_rx_result result;
 
-	result = lll_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init, max_rx_octets_get(lll),
-				      false, hdr, NULL);
-	if (result != LLL_HDT_RX_VALID) {
+	result = radio_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init, max_rx_octets_get(lll),
+					false, hdr, NULL);
+	if (result != RADIO_HDT_RX_VALID) {
 		return result;
 	}
 
 	/* Payload ExpectedPayloadNumber and the valid payloads following it */
-	hdt_rx_k = (lll->hdt.nesn - hdr->sn) & LLL_HDT_SN_MASK;
+	hdt_rx_k = (lll->hdt.nesn - hdr->sn) & RADIO_HDT_SN_MASK;
 	while (((hdt_rx_k + hdt_rx_n) < hdr->cnt) &&
 	       (hdr->pl[hdt_rx_k + hdt_rx_n].valid != 0U)) {
 		hdt_rx_n++;
@@ -1788,9 +1780,9 @@ static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_
 
 	pdu->md = hdr->md_cie;
 	if (hdt_rx_n != 0U) {
-		const struct lll_hdt_pl *pl = &hdr->pl[hdt_rx_k];
+		const struct radio_hdt_pl *pl = &hdr->pl[hdt_rx_k];
 
-		lll_hdt_rx_payload_copy(hdr, hdt_rx_k, pdu->lldata);
+		radio_hdt_rx_payload_copy(hdr, hdt_rx_k, pdu->lldata);
 		pdu->ll_id = pl->ll_id;
 		pdu->len = pl->len;
 	} else {
@@ -1798,10 +1790,10 @@ static enum lll_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_
 		pdu->len = 0U;
 	}
 
-	return LLL_HDT_RX_VALID;
+	return RADIO_HDT_RX_VALID;
 }
 
-static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hdr)
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct radio_hdt_hdr *hdr)
 {
 	const uint16_t max_tx_octets = ull_conn_lll_max_tx_octets_get(lll);
 	const uint16_t max_sum = ull_conn_lll_hdt_max_tx_sum_get(lll);
@@ -1827,7 +1819,7 @@ static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hd
 	cnt = 1U;
 
 	while (cnt < lll->hdt.win_tx) {
-		struct lll_hdt_pl *pl = &hdr->pl[cnt];
+		struct radio_hdt_pl *pl = &hdr->pl[cnt];
 		memq_link_t *link_next;
 		struct node_tx *tx_next;
 		uint16_t total_next;
@@ -1865,9 +1857,9 @@ static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct lll_hdt_hdr *hd
 
 		len = MIN(total_next - off_next, max_tx_octets);
 
-		if ((lll_hdt_pf1_pkt_len_get(cnt + 1U, pz_len + len + PDU_HDT_CRC_SIZE) >
+		if ((radio_hdt_pf1_pkt_len_get(cnt + 1U, pz_len + len + PDU_HDT_CRC_SIZE) >
 		     UINT8_MAX) ||
-		    ((max_sum != 0U) && ((sum + len) > max_sum))) {
+		     ((max_sum != 0U) && ((sum + len) > max_sum))) {
 			break;
 		}
 
@@ -1939,7 +1931,7 @@ static void hdt_rx_enqueue(struct lll_conn *lll)
 {
 	for (uint8_t i = 1U; i <= hdt_rx_extra; i++) {
 		const uint8_t k = hdt_rx_k + i;
-		const struct lll_hdt_pl *pl = &hdt_rx_hdr.pl[k];
+		const struct radio_hdt_pl *pl = &hdt_rx_hdr.pl[k];
 		struct node_rx_pdu *node_rx;
 		struct pdu_data *pdu;
 
@@ -1952,7 +1944,7 @@ static void hdt_rx_enqueue(struct lll_conn *lll)
 		LL_ASSERT_DBG(node_rx != NULL);
 
 		pdu = (void *)node_rx->pdu;
-		lll_hdt_rx_payload_copy(&hdt_rx_hdr, k, pdu->lldata);
+		radio_hdt_rx_payload_copy(&hdt_rx_hdr, k, pdu->lldata);
 		pdu->ll_id = pl->ll_id;
 		pdu->md = hdt_rx_hdr.md_cie;
 		pdu->len = pl->len;

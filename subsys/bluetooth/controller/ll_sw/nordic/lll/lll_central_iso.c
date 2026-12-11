@@ -10,6 +10,7 @@
 
 #include "hal/ccm.h"
 #include "hal/radio.h"
+#include "hal/radio_hdt.h"
 #include "hal/ticker.h"
 
 #include "util/util.h"
@@ -1615,7 +1616,7 @@ static void isr_rx(void *param)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	/* Parse the LE HDT PHY packet into the ISO PDU buffer */
 	if ((crc_ok != 0U) && (cis_lll->rx.phy == PHY_HDT)) {
-		enum lll_hdt_rx_result result;
+		enum radio_hdt_rx_result result;
 		struct node_rx_pdu *node_rx;
 
 		node_rx = ull_iso_pdu_rx_alloc_peek(1U);
@@ -1624,8 +1625,8 @@ static void isr_rx(void *param)
 		result = lll_hdt_cis_rx_pkt_parse(cis_lll,
 						  ull_conn_lll_get(cis_lll->acl_handle)->crc_init,
 						  (void *)node_rx->pdu);
-		if (result != LLL_HDT_RX_VALID) {
-			if (result == LLL_HDT_RX_FMT_ERR) {
+		if (result != RADIO_HDT_RX_VALID) {
+			if (result == RADIO_HDT_RX_FMT_ERR) {
 				/* Terminate the CIS with Invalid Packet
 				 * Format, packet is ignored.
 				 */

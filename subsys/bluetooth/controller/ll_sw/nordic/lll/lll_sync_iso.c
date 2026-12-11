@@ -13,6 +13,7 @@
 #include "hal/cpu.h"
 #include "hal/ccm.h"
 #include "hal/radio.h"
+#include "hal/radio_hdt.h"
 #include "hal/ticker.h"
 
 #include "util/util.h"
@@ -4103,12 +4104,9 @@ static void pkt_rx_set(const struct lll_sync_iso *lll, uint8_t max_len, struct p
 	if ((lll->phy & PHY_HDT) != 0U) {
 		/* Received LE HDT PHY packet is parsed into the PDU in the ISR */
 		if (max_len != 0U) {
-			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
-					    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS,
-								 PHY_GFSK(lll->phy),
-								 RADIO_PKT_CONF_CTE_DISABLED));
+			radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_BIS, lll->phy);
 		}
-		radio_pkt_rx_set(lll_hdt_rx_pkt_get());
+		radio_hdt_rx_pkt_set();
 
 		return;
 	}
@@ -4129,9 +4127,9 @@ static uint8_t pkt_rx_parse(const struct lll_sync_iso *lll)
 {
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 	if ((lll->phy & PHY_HDT) != 0U) {
-		enum lll_hdt_rx_result result;
+		enum radio_hdt_rx_result result;
 		uint8_t hpa[PDU_HPA_SIZE];
-		struct lll_hdt_hdr hdr;
+		struct radio_hdt_hdr hdr;
 		uint8_t crc_init[3];
 		struct pdu_bis *pdu;
 		uint8_t len_max;
@@ -4157,9 +4155,9 @@ static uint8_t pkt_rx_parse(const struct lll_sync_iso *lll)
 		util_bis_hpa_le40(bis, lll->shpa, hpa);
 
 		/* BIS PDUs are in packet format 0 without an Rx Portion */
-		result = lll_hdt_rx_pkt_parse(hpa, crc_init, len_max, false, &hdr,
-					      pdu->payload);
-		if ((result != LLL_HDT_RX_VALID) || (hdr.is_short != 0U) ||
+		result = radio_hdt_rx_pkt_parse(hpa, crc_init, len_max, false, &hdr,
+						pdu->payload);
+		if ((result != RADIO_HDT_RX_VALID) || (hdr.is_short != 0U) ||
 		    (hdr.pf1 != 0U) || (hdr.has_rx != 0U)) {
 			return 0U;
 		}

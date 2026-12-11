@@ -108,6 +108,11 @@ zephyr_library_sources_ifdef(
   hal/nrf5/ecb.c
   )
 
+zephyr_library_sources_ifdef(
+  CONFIG_BT_CTLR_PHY_HDT
+  hal/nrf5/radio/radio_hdt.c
+  )
+
 if(CONFIG_BT_CTLR_DF AND NOT CONFIG_SOC_SERIES_BSIM_NRFXX)
   zephyr_library_sources(
     hal/nrf5/radio/radio_df.c
