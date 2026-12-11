@@ -435,7 +435,9 @@ void lll_hdt_tx_pkt_build(const uint8_t *hpa, const uint8_t *crc_init,
 
 	hdt_tx_pkt[0] = 0U;
 	hdt_tx_pkt[1] = len;
-	hdt_tx_pkt[2] = 0U;
+	if (OCTET3_LEN != 0U) {
+		hdt_tx_pkt[2] = 0U;
+	}
 }
 
 static enum lll_hdt_rx_result hdt_rx_portion_parse(const uint8_t **ptr, const uint8_t *end,

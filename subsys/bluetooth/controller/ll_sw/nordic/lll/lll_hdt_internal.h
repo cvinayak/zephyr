@@ -5,10 +5,11 @@
  */
 
 /* LE HDT PHY packets are emulated using the LE 2M PHY radio mode. The radio
- * packet buffer has the nRF S0, LENGTH and S1 placeholder octets, followed by
- * the Control Header, the PDU Header Zone, the Payload Zone and the CRC-32.
+ * packet buffer has the nRF S0 and LENGTH octets, and the S1 placeholder octet
+ * when the radio is configured to include it in RAM, followed by the Control
+ * Header, the PDU Header Zone, the Payload Zone and the CRC-32.
  */
-#define LLL_HDT_PKT_RADIO_HDR_SIZE 3U
+#define LLL_HDT_PKT_RADIO_HDR_SIZE (2U + OCTET3_LEN)
 #define LLL_HDT_PKT_SIZE_MAX       (LLL_HDT_PKT_RADIO_HDR_SIZE + UINT8_MAX)
 
 /* Control Header NESN and Initial Portion SN fields are 3 bits */
