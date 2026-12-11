@@ -157,8 +157,8 @@ def slide_title(prs):
         ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2..HDT7.5, "
          "ACL and CIS packet format 1 with payload windows 2..4, no encryption",
          {"size": 18, "color": DGREY, "space": 10}),
-        ("BIG Broadcaster and Synchronized Receiver on HDT2 / HDT4 (PF0). "
-         "Next: Link Quality Feedback, encryption",
+        ("BIG Broadcaster and Synchronized Receiver on HDT2 / HDT4 (PF0), packet "
+         "coding in the radio HAL. Next: Link Quality Feedback, encryption",
          {"size": 18, "color": DGREY, "space": 4}),
     ])
 
@@ -230,7 +230,8 @@ def slide_msc(prs):
     text(s, 0.4, 6.7, 12.5, 0.75, [
         ("Host API: BT_GAP_LE_PHY_HDT. HDT is refused when the link is encrypted "
          "(Encryption Key Schedule not supported yet).", {"size": 12, "color": DGREY}),
-        ("HDT Config procedure (LL_HDT_CONFIG_REQ / RSP, opcodes 0x42 / 0x43) is deferred.",
+        ("Before LL_PHY_REQ, HCI_LE_Set_PHY queues Feature Page 1, LL_HDT_CONFIG_REQ / RSP "
+         "(0x42 / 0x43) and LL_LENGTH_REQ [v2] when not done yet.",
          {"size": 12, "color": DGREY}),
     ])
 
@@ -277,8 +278,8 @@ def slide_cis_msc(prs):
     box(s, lanes["CC"] + 0.15, y[0] + 0.02, 1.9, 0.3, "Generate unique HPA",
         fill=GREEN, size=11, line=DGREY)
     step(0.4)
-    arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates HDT2, Config_ID 0,\n"
-          "window 1, MIC_Length 0, SE_Length", lines_=2)
+    arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates, Config_ID 0,\n"
+          "Payload Windows 1..4, MIC_Length 0, SE_Length", lines_=2)
     step(0.58)
     arrow("PC", "PH", "HCI_LE_CIS_Request")
     step(0.32)
@@ -288,19 +289,19 @@ def slide_cis_msc(prs):
     step(0.34)
     arrow("CC", "PC", "LL_CIS_IND [v2]: AA = HPA[31:0], PCA-H = HPA[39:32]")
     step(0.36)
-    note("CC", "PC", "At CIS anchor: HDT short format / PF0 with 3-bit SN / NESN",
+    note("CC", "PC", "At CIS anchor: HDT short format, PF0 or PF1 packets",
          fill=GREEN)
     step(0.38)
     arrow("CC", "CH", "HCI_LE_CIS_Established (PHY 0x05)")
     arrow("PC", "PH", "HCI_LE_CIS_Established (PHY 0x05)")
     step(0.38)
-    arrow("CC", "PC", "ISO data, HDT PF0 (CIE in Initial Portion MD bit)", both=True)
+    arrow("CC", "PC", "ISO data, HDT PF0 / PF1 (CIE in Initial Portion MD bit)", both=True)
 
     text(s, 0.4, 6.7, 12.5, 0.75, [
-        ("Peripheral rejects: asymmetric HDT / GFSK, missing [v2] fields or HDT2 rate, "
-         "unsupported payload window, MIC (encryption).", {"size": 12, "color": DGREY}),
+        ("Peripheral rejects: asymmetric HDT / GFSK, short [v2] PDU, rates not allowed "
+         "or none with BN > 0, window too large, MIC, Max_PDU > 242.", {"size": 12, "color": DGREY}),
         ("Host: BT_GAP_LE_PHY_HDT in ISO QoS, mapped to HCI CIG PHY bit 4. "
-         "bsim: bluetooth.controller.cis.hdt (1 Central, 2 Peripherals) passes.",
+         "bsim: cis.hdt (1 Central, 2 Peripherals), cis.hdt_pf1, cis.hdt_pf1_mixed_sdu.",
          {"size": 12, "color": DGREY}),
     ])
 
@@ -315,10 +316,10 @@ def slide_formats(prs):
         ["PF0 (PFI = 0), one PDU, Initial Portion, CRC-32", "Yes", "Yes", "Yes",
          "BIS: CSSN / CSTF, no Rx Portion"],
         ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes", "No",
-         "Stop on ACL only; LQ not reported"],
-        ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "-", "invalid RxPP: 0x49"],
+         "Tx: Stop (ACL), NPI; LQ not sent"],
+        ["PF0 Rx Portion (RxPP)", "Rx", "Rx", "-", "parsed; not sent, acks by NESN"],
         ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "Yes", "-",
-         "bit 82; Tx one block per payload"],
+         "bit 82; Tx one block per payload, no Rx Portion"],
         ["Payload window 2..4 (HDT Config exchange)", "Yes", "Yes", "-",
          "Rx window <= Rx buffers"],
         ["Rates HDT2..HDT7.5 (RI = 1..5)", "Yes", "Yes", "HDT2, 4",
@@ -327,8 +328,8 @@ def slide_formats(prs):
         ["HDT test packets", "-", "-", "-", "not started"],
     ], [5.9, 0.8, 0.8, 1.0, 4.0], size=13, row_h=0.42)
     text(s, 0.4, 5.55, 12.5, 1.8, [
-        ("Implemented: the short format and packet format 0 with Extended Header and Rx "
-         "Portion, rates HDT2 to HDT7.5, ACL and CIS packet format 1.",
+        ("Implemented: short format, PF0 with Extended Header (Tx: Stop, NPI) and Rx "
+         "Portion parsing, HDT2 to HDT7.5, ACL and CIS PF1, BIS PF0.",
          {"bold": True, "color": NAVY}),
         ("Received packets that violate the format (PF1 beyond the payload window, "
          "invalid Rx / Tx Portion, unknown feature) terminate the link with 0x49.", {"space": 6}),
@@ -374,9 +375,9 @@ def slide_phys(prs):
     text(s, 6.85, 4.25, 6.0, 3.2, [
         "1. Requires a radio with an LE HDT modem (PSK / QAM, FEC, training "
         "sequences); not possible on current nRF GFSK radios in software.",
-        ("2. Keep the LL, LLCP, HCI and LLL HDT code PHY agnostic; move packet build, "
-         "HEC-C and CRC-32 behind the radio HAL (hal_radio_phy_mode_get, HDT Tx / Rx "
-         "hooks) so a modem does them in hardware.", {"space": 4}),
+        ("2. Done: packet build, HEC-C, HEC-P and CRC-32 are behind the radio HAL "
+         "(hal/radio_hdt.h, radio_hdt.c). Remaining: radio mode and air time from RI, "
+         "so a modem does them in hardware.", {"space": 4}),
         ("3. Until then, mark the emulation as non compliant: separate Kconfig and "
          "keep feature bits 77..85 off towards unknown peers (vendor check) so "
          "compliant peers never select HDT with it.", {"space": 4}),
@@ -386,8 +387,8 @@ def slide_phys(prs):
 
 
 def slide_packet(prs):
-    s = new_slide(prs, "HDT packet format as emulated on nRF LE 2M")
-    text(s, 0.4, 1.0, 12.5, 0.4, "On-air nRF 2M packet (octets, not to scale)",
+    s = new_slide(prs, "HDT packet format as emulated on nRF LE 2M / 4M")
+    text(s, 0.4, 1.0, 12.5, 0.4, "On-air nRF 2M / 4M packet, PF0 (octets, not to scale)",
          size=16, bold=True, color=NAVY)
     fields = [("Preamble\n2", 0.95, GREY), ("AA\n4", 1.15, GREY), ("S0\n1", 0.6, GREY),
               ("LEN\n1", 0.7, GREY), ("Control Header\n8", 2.1, LBLUE),
@@ -435,8 +436,8 @@ def slide_packet(prs):
          dash=MSO_LINE_DASH_STYLE.DASH)
 
     text(s, 0.4, 3.85, 12.5, 0.3,
-         "HPA-A = HPA[39:24];  RI = 0: short format, RI = 1: HDT2 (PF0);  "
-         "MD bit carries CIE on a CIS",
+         "HPA-A = HPA[39:24];  RI = 0: short format, RI = 1..5: HDT2..HDT7.5;  "
+         "PFI selects PF0 / PF1;  MD bit carries CIE on a CIS",
          size=12, color=DGREY)
 
     text(s, 0.4, 4.35, 12.5, 2.9, [
@@ -445,8 +446,8 @@ def slide_packet(prs):
         ("Maximum emulated payload: 242 = 255 - 13 octets (LEN is 8-bit; 13 = Control "
          "Header 8 + Initial Portion 1 + CRC-32 4).", {"space": 6}),
         ("251-octet LL PDUs are fragmented into 242 + 9.", {"space": 6}),
-        ("HEC-C protects the Control Header; CRC-32 covers Initial Portion + payload "
-         "(software); nRF CRC-24 remains enabled on the 2M radio.", {"space": 6}),
+        ("HEC-C protects the Control Header; CRC-32 covers the PDU Header Zone + payload "
+         "(software, radio_hdt.c); nRF CRC-24 remains enabled on the radio.", {"space": 6}),
         ("Not emulated: FEC, puncturing, HDT preamble and STS.",
          {"space": 6, "color": RED}),
     ], size=15)
@@ -563,14 +564,14 @@ def slide_cpu(prs):
     text(s, 0.3, 3.65, 6.5, 0.35, "ISR path: lll_conn_isr_rx (ACL), CIS isr_rx",
          size=14, bold=True, color=NAVY)
     text(s, 0.3, 4.0, 6.4, 2.6, [
-        ("1. lll_hdt_rx_pkt_parse (CIS: lll_hdt_cis_rx_pkt_parse): HPA-A + HEC-C "
+        ("1. radio_hdt_rx_pkt_parse (CIS: lll_hdt_cis_rx_pkt_parse wrapper): HPA-A + HEC-C "
          "check (33-step LFSR, ~1-2 us)", {}),
-        ("2. CRC-32 over Initial Portion + payload (crc32_ieee_update, nibble "
+        ("2. CRC-32 over Header Zone + payload (crc32_ieee_update, nibble "
          "table, ~14 cycles / octet)", {"space": 3}),
-        ("3. memcpy payload to node_rx (242)", {"space": 3}),
+        ("3. radio_hdt_rx_payload_copy to node_rx (242)", {"space": 3}),
         ("4. Ack / new data with 3-bit SN / NESN (CIS: mapped to 1-bit SN / NESN)",
          {"space": 3}),
-        ("5. lll_hdt_tx_pkt_build (CIS: lll_hdt_cis_tx_pkt_set): Control Header, "
+        ("5. radio_hdt_tx_pkt_set (CIS: lll_hdt_cis_tx_pkt_set wrapper): Control Header, "
          "HEC-C, memcpy payload, CRC-32", {"space": 3}),
     ], size=13)
     text(s, 0.3, 6.5, 6.4, 0.95, [
@@ -605,7 +606,7 @@ def slide_pf1_acl_timing(prs):
     s = new_slide(prs, "HDT packet format 1: ACL timing and CPU scheduling")
     text(s, 0.3, 0.92, 12.7, 0.3,
          "One ACL connection event on LE HDT with PF1, Central view, not to scale. "
-         "Every packet carries acks (Rx Portion) and up to 4 payloads (Tx Portion).",
+         "Spec: acks (Rx Portion) and up to 4 payloads (Tx Portion) per packet.",
          size=12, color=DGREY)
     lab_w = 1.5
     for lab, yy in (("C TX", 1.3), ("P TX", 1.98)):
@@ -701,11 +702,11 @@ def slide_pf1_acl_timing(prs):
         ("Scheduling", {"bold": True, "color": NAVY}),
         ("Payload window up to 4 payloads (HDT Config), 1..16 blocks per payload, "
          "BlockSize 32..511 octets.", {"space": 3}),
-        ("Per-block CRC32 of the next TX is computed ahead (deferred, during the "
-         "peer packet), not in T_IFS; ULL tx enqueue / rx demux runs between events.",
+        ("Implemented: next TX (block CRC-32s) built in the RX ISR within T_IFS as for "
+         "PF0, Central first TX in prepare; ULL tx enqueue / rx demux between events.",
          {"space": 2}),
         ("Emulation: the nRF 2M radio LENGTH field limits an emulated packet to 255 "
-         "octets. Implemented: one block per Tx payload, no Rx Portion sent.",
+         "octets. Implemented: one block per Tx payload, no Rx Portion sent (NESN acks).",
          {"space": 2, "color": DGREY}),
     ], size=12)
 
@@ -769,16 +770,16 @@ def slide_pf1_cig_timing(prs):
         ("Per subevent (PF1)", {"bold": True, "color": NAVY}),
         ("Central TX / T_IFS / Peripheral TX, each a PF1 packet carrying up to Max "
          "CIS Tx / Rx payload window payloads (HDT Config).", {"space": 3}),
-        ("Rx Portion acks per block; unacked payloads are retried in later "
-         "subevents until the Flush Timeout, then flushed.", {"space": 2}),
+        ("Cumulative NESN acks the payloads of a packet (no Rx Portion sent); unacked "
+         "payloads are retried in later subevents until the Flush Timeout.", {"space": 2}),
         ("Peripheral: RX ISR (HEC-C, HEC-P, block CRCs, Rx / Tx Portion) must end "
-         "within T_IFS; its TX is built ahead.", {"space": 2}),
+         "within T_IFS; its TX is built in the same ISR.", {"space": 2}),
     ], size=12)
     text(s, 6.85, 5.15, 6.2, 2.3, [
         ("CPU", {"bold": True, "color": NAVY}),
         ("CIS prepare: channel, AA = HPA, TX build for SE1.", {"space": 3}),
-        ("TX for the next subevent built during the current RX; RX ISR updates "
-         "the payload window.", {"space": 2}),
+        ("RX ISR: ack, enqueue extra payloads, build the next subevent TX "
+         "(lll_hdt_cis_tx_pkt_set).", {"space": 2}),
         ("ACL event is scheduled in the ISO interval gap when its anchor falls "
          "there; ULL ISO-AL / datapath (SDU fragmentation, flush, rx PDU to HCI) "
          "runs between radio events.", {"space": 2}),
@@ -933,19 +934,18 @@ def slide_pf1_acl_msc(prs):
     note("CC", "PC", "Connection created (LE 1M / 2M)")
     step(0.33)
     arrow("CC", "PC", "LL_FEATURE_REQ / RSP: page 0, bit 63 Extended Feature Set",
-          both=True)
+          both=True, size=10)
     step(0.31)
     arrow("CC", "PC", "LL_FEATURE_EXT_REQ / RSP: page 1, bit 77 HDT, "
-          "bit 82 HDT PF1", both=True)
+          "bit 82 HDT PF1", both=True, size=10)
     step(0.31)
     arrow("CC", "PC", "LL_HDT_CONFIG_REQ / RSP: payload windows, ACL_RX_Rates,\n"
-          "Max_ACL_RX_Octets_Per_Packet", both=True, lines_=2)
+          "Max_ACL_RX_Octets_Per_Packet", both=True, lines_=2, size=10)
     step(0.53)
-    note("CC", "PC", "LL_ENC_REQ / RSP, LL_START_ENC (Key Schedule): required, "
-         "omitted here", dash=True, size=11)
+    note("CC", "PC", "LL_ENC_REQ / RSP, LL_START_ENC: required, omitted here", dash=True, size=10)
     step(0.33)
     arrow("CC", "PC", "LL_LENGTH_REQ / RSP [v2], PHY_S = 1 (HDT data length)",
-          both=True)
+          both=True, size=10)
     step(0.31)
     arrow("CH", "CC", "HCI_LE_Set_PHY: TX / RX_PHYs bit 4 HDT,\n"
           "PHY_Options bits 8..9 = 2 (PF1)", lines_=2, size=11)
@@ -967,7 +967,8 @@ def slide_pf1_acl_msc(prs):
         ("Optional for testing: HCI_LE_Set_HDT_Parameters_Test (0x00BD) may force PF1 / "
          "PHY INT. Dashed: required by the spec, omitted in this emulation.",
          {"size": 12, "color": DGREY}),
-        ("Orange: not implemented in the Zephyr branch yet; the rest exists with PF0.",
+        ("Implemented: HCI_LE_Set_PHY queues the feature, HDT Config and Length [v2] "
+         "exchanges; HCI_LE_Set_HDT_Parameters_Test is not implemented.",
          {"size": 12, "color": DGREY}),
     ])
 
@@ -979,16 +980,16 @@ def slide_pf1_cig_msc(prs):
     note("CH", "PH", "Prerequisites as on ACL: feature exchange (bit 77 HDT, bit 82 PF1), "
          "LL_HDT_CONFIG_REQ / RSP with Max CIS Tx / Rx payload window sizes", size=11)
     step(0.38)
-    arrow("CH", "CC", "HCI_LE_Set_CIG_Parameters [v2] (0x00B3):\n"
-          "PHY bit 4, payload windows, packet format", lines_=2, size=11)
+    arrow("CH", "CC", "HCI_LE_Set_CIG_Parameters [v2]\n"
+          "(0x00B3): windows, format", lines_=2, size=11)
     pending(s, lanes["CC"] + 0.15, y[0] + 0.1, "v2: pending")
     step(0.53)
     arrow("CH", "CC", "HCI_LE_Create_CIS", size=11)
     box(s, lanes["CC"] + 0.15, y[0] + 0.0, 1.9, 0.27, "Generate unique HPA",
         fill=GREEN, size=11, line=DGREY)
     step(0.35)
-    arrow("CC", "PC", "LL_CIS_REQ [v2]: PHYs HDT, Rates, Config_ID, payload window\n"
-          "sizes, MIC_Length, packet format PF1", lines_=2, size=11)
+    arrow("CC", "PC", "LL_CIS_REQ [v2]: HDT, Rates, Payload Windows,\n"
+          "MIC_Length 0 (PF1 chosen per packet)", lines_=2, size=11)
     step(0.53)
     arrow("PC", "PH", "HCI_LE_CIS_Request", size=11)
     step(0.31)
@@ -996,7 +997,7 @@ def slide_pf1_cig_msc(prs):
     step(0.31)
     arrow("PC", "CC", "LL_CIS_RSP")
     step(0.31)
-    arrow("CC", "PC", "LL_CIS_IND [v2]: HPA via AA = HPA[31:0], PCA-H = HPA[39:32]")
+    arrow("CC", "PC", "LL_CIS_IND [v2]: AA = HPA[31:0], PCA-H = HPA[39:32]")
     step(0.35)
     note("CC", "PC", "At CIS anchor: CIS on HDT with PF1 packets", fill=GREEN)
     step(0.35)
@@ -1010,7 +1011,7 @@ def slide_pf1_cig_msc(prs):
 
     text(s, 0.4, 6.75, 12.5, 0.65, [
         ("Implemented today: HCI_LE_Set_CIG_Parameters with PHY bit 4, LL_CIS_REQ / IND "
-         "[v2] with PF1 and payload windows 2..4, HCI_LE_CIS_Established with PHY 0x05.",
+         "[v2] with payload windows 2..4, PF1 per packet, CIS_Established with PHY 0x05.",
          {"size": 12, "color": DGREY}),
         ("Orange: not implemented in the Zephyr branch yet.",
          {"size": 12, "color": DGREY}),
