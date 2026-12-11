@@ -319,6 +319,10 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   LLL).
 - Limitation: extra payloads only fit when SDUs are shorter than Max_PDU
   and BN > 1.
+- Tests: `cis.hdt_pf1` (60 octet SDUs, BN 2) has every CIS event in one
+  PF1 packet with 2 payloads and CIE in SE1. `cis.hdt_pf1_mixed_sdu`
+  sends every fourth SDU with 200 octets (Max_PDU), so the events with it
+  use PF0 with one payload per subevent; receivers check SDU lengths.
 
 ## Risks
 
