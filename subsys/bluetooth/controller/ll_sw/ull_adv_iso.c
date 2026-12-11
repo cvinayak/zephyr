@@ -737,7 +737,8 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 
 		if (phy > (BT_HCI_LE_EXT_SCAN_PHY_1M |
 			   BT_HCI_LE_EXT_SCAN_PHY_2M |
-			   BT_HCI_LE_EXT_SCAN_PHY_CODED)) {
+			   BT_HCI_LE_EXT_SCAN_PHY_CODED |
+			   BT_HCI_ISO_PHY_HDT)) {
 			return BT_HCI_ERR_INVALID_PARAM;
 		}
 
@@ -789,6 +790,25 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 			if (rtn > 0x0F) {
 				return BT_HCI_ERR_INVALID_PARAM;
 			}
+		}
+	}
+
+	/* Select the LE HDT PHY when preferred, not supported with encryption */
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) &&
+	    ((phy & BT_HCI_ISO_PHY_HDT) != 0U) && (encryption == 0U)) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Max_PDU limited by the emulated LE HDT PHY packet length */
+		if (test_config && (max_pdu > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
+			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+		/* HDT4 using the 4 Mbps radio mode when supported, else HDT2 */
+		phy = PHY_HDT | (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) ? PHY_4M : 0U);
+	} else {
+		phy &= ~BT_HCI_ISO_PHY_HDT;
+		if (phy == 0U) {
+			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
 		}
 	}
 
@@ -946,6 +966,13 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 			lll_adv_iso->max_pdu = MIN(LL_BIS_OCTETS_TX_MAX, max_sdu);
 		}
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		if ((phy & PHY_HDT) != 0U) {
+			lll_adv_iso->max_pdu = MIN(lll_adv_iso->max_pdu,
+						   PDU_HDT_EMU_PAYLOAD_SIZE_MAX);
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 		/* FIXME: SDU per max latency, consider how to use Pre-transmission in the
 		 *        calculations.
 		 *        Take decision based on how ptc_calc function forces the use of
@@ -1089,8 +1116,19 @@ static uint8_t big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bi
 	lll_adv_iso->sdu_interval = sdu_interval;
 	lll_adv_iso->max_sdu = max_sdu;
 
-	res = util_saa_le32(lll_adv_iso->seed_access_addr, big_handle);
-	LL_ASSERT_DBG(!res);
+	if ((phy & PHY_HDT) != 0U) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* SeedAccessAddress in the BIGInfo is the SHPA 39-24 and 15-0 */
+		util_shpa_le40(lll_adv_iso->shpa, big_handle);
+		lll_adv_iso->seed_access_addr[0] = lll_adv_iso->shpa[0];
+		lll_adv_iso->seed_access_addr[1] = lll_adv_iso->shpa[1];
+		lll_adv_iso->seed_access_addr[2] = lll_adv_iso->shpa[3];
+		lll_adv_iso->seed_access_addr[3] = lll_adv_iso->shpa[4];
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	} else {
+		res = util_saa_le32(lll_adv_iso->seed_access_addr, big_handle);
+		LL_ASSERT_DBG(!res);
+	}
 
 	(void)lll_csrand_get(lll_adv_iso->base_crc_init,
 			     sizeof(lll_adv_iso->base_crc_init));
@@ -1681,7 +1719,7 @@ static void pdu_big_info_chan_map_phy_set(uint8_t *chm_phy, uint8_t *chan_map,
 {
 	(void)memcpy(chm_phy, chan_map, PDU_CHANNEL_MAP_SIZE);
 	chm_phy[4] &= 0x1F;
-	chm_phy[4] |= ((find_lsb_set(phy) - 1U) << 5);
+	chm_phy[4] |= ((find_lsb_set(PHY_LL(phy)) - 1U) << 5);
 }
 
 static inline struct pdu_big_info *big_info_get(struct pdu_adv *pdu)

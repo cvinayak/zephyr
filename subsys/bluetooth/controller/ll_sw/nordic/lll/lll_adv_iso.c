@@ -46,6 +46,7 @@
 #include "lll_adv_iso_internal.h"
 #include "lll_tim_internal.h"
 #include "lll_prof_internal.h"
+#include "lll_hdt_internal.h"
 
 #include "ll_feat.h"
 
@@ -76,6 +77,9 @@ static bool is_next_deadline(void *next);
 static bool is_next_scan(void *next);
 static void resume_deadline_enqueue(struct lll_adv_iso *lll, void *next, uint32_t ticks_now);
 #endif /* CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER */
+static uint16_t bis_aa_get(const struct lll_adv_iso *lll, uint8_t bis, uint8_t *access_addr);
+static void pkt_tx_set(const struct lll_adv_iso *lll, uint8_t bis, const uint8_t *crc_init,
+		       uint8_t max_len, struct pdu_bis *pdu);
 static int is_abort_cb(void *next, void *curr, lll_prepare_cb_t *resume_cb);
 static void abort_cb(struct lll_prepare_param *prepare_param, void *param);
 static void isr_tx_create(void *param);
@@ -433,8 +437,7 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 #endif /* CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER */
 
 	/* Calculate the Access Address for the BIS event */
-	util_bis_aa_le32(lll->bis_curr, lll->seed_access_addr, access_addr);
-	data_chan_id = lll_chan_id(access_addr);
+	data_chan_id = bis_aa_get(lll, lll->bis_curr, access_addr);
 
 	/* Calculate the CRC init value for the BIS event,
 	 * preset with the BaseCRCInit value from the BIGInfo data the most
@@ -664,17 +667,14 @@ static int prepare_cb_common(struct lll_prepare_param *p)
 		radio_pkt_tx_set(radio_ccm_iso_tx_pkt_set(&lll->ccm_tx,
 						RADIO_PKT_CONF_PDU_TYPE_BIS,
 						pdu));
-	} else {
-		if (lll->enc) {
-			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
-					    (lll->max_pdu + PDU_MIC_SIZE),
-					    pkt_flags);
-		} else {
-			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
-					    lll->max_pdu, pkt_flags);
-		}
+	} else if (lll->enc) {
+		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
+				    (lll->max_pdu + PDU_MIC_SIZE),
+				    pkt_flags);
 
 		radio_pkt_tx_set(pdu);
+	} else {
+		pkt_tx_set(lll, lll->bis_curr, crc_init, lll->max_pdu, pdu);
 	}
 
 	/* Setup radio IFS switching */
@@ -1156,6 +1156,73 @@ static void resume_deadline_enqueue(struct lll_adv_iso *lll, void *next, uint32_
 }
 #endif /* CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER */
 
+static uint16_t bis_aa_get(const struct lll_adv_iso *lll, uint8_t bis, uint8_t *access_addr)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((lll->phy & PHY_HDT) != 0U) {
+		uint8_t hpa[PDU_HPA_SIZE];
+
+		/* Radio Access Address is the HPA 31-0, the channel identifier
+		 * is HPA 39-24 XOR HPA 15-0.
+		 */
+		util_bis_hpa_le40(bis, lll->shpa, hpa);
+		(void)memcpy(access_addr, hpa, sizeof(uint32_t));
+
+		return sys_get_le16(&hpa[3]) ^ sys_get_le16(&hpa[0]);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	util_bis_aa_le32(bis, lll->seed_access_addr, access_addr);
+
+	return lll_chan_id(access_addr);
+}
+
+/* Set the PDU to transmit, and the radio packet configuration when max_len is non-zero */
+static void pkt_tx_set(const struct lll_adv_iso *lll, uint8_t bis, const uint8_t *crc_init,
+		       uint8_t max_len, struct pdu_bis *pdu)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((lll->phy & PHY_HDT) != 0U) {
+		/* BIS PDU Header Zone has no Rx Portion, Initial Portion
+		 * MD/CIE field is CSTF.
+		 */
+		const struct lll_hdt_hdr hdr = {
+			.cnt = 1U,
+			.sn = pdu->cssn,
+			.md_cie = pdu->cstf,
+			.ll_id = pdu->ll_id,
+			.len = pdu->len,
+			.ri = ((lll->phy & PHY_4M) != 0U) ? LLL_HDT_RI_4M : LLL_HDT_RI_2M,
+			.snr = LLL_HDT_SNR_NONE,
+		};
+		uint8_t hpa[PDU_HPA_SIZE];
+
+		util_bis_hpa_le40(bis, lll->shpa, hpa);
+		lll_hdt_tx_pkt_build(hpa, crc_init, &hdr, pdu->payload);
+
+		if (max_len != 0U) {
+			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
+					    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS,
+								 PHY_GFSK(lll->phy),
+								 RADIO_PKT_CONF_CTE_DISABLED));
+		}
+		radio_pkt_tx_set(lll_hdt_tx_pkt_get());
+
+		return;
+	}
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+	ARG_UNUSED(bis);
+	ARG_UNUSED(crc_init);
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+	if (max_len != 0U) {
+		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, max_len,
+				    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS, lll->phy,
+							 RADIO_PKT_CONF_CTE_DISABLED));
+	}
+	radio_pkt_tx_set(pdu);
+}
+
 static int is_abort_cb(void *next, void *curr, lll_prepare_cb_t *resume_cb)
 {
 #if defined(CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER)
@@ -1541,8 +1608,7 @@ static void isr_tx_common(void *param,
 	lll_isr_tx_status_reset();
 
 	/* Calculate the Access Address for the BIS event */
-	util_bis_aa_le32(bis, lll->seed_access_addr, access_addr);
-	data_chan_id = lll_chan_id(access_addr);
+	data_chan_id = bis_aa_get(lll, bis, access_addr);
 
 	/* Calculate the CRC init value for the BIS event,
 	 * preset with the BaseCRCInit value from the BIGInfo data the most
@@ -1676,24 +1742,24 @@ static void isr_tx_common(void *param,
 		radio_pkt_tx_set(radio_ccm_iso_tx_pkt_set(&lll->ccm_tx,
 						RADIO_PKT_CONF_PDU_TYPE_BIS,
 						pdu));
-	} else {
+	} else if (lll->enc) {
 		radio_pkt_tx_set(pdu);
+	} else {
+		/* Radio packet configuration of the BIS data PDUs set in prepare */
+		pkt_tx_set(lll, bis, crc_init, (bis != 0U) ? 0U : sizeof(struct pdu_big_ctrl),
+			   pdu);
 	}
 
 	/* Control subevent, then complete subevent and close radio use */
 	if (!bis) {
-		uint8_t pkt_flags;
-
-		pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS,
-						 lll->phy,
-						 RADIO_PKT_CONF_CTE_DISABLED);
 		if (lll->enc) {
+			uint8_t pkt_flags;
+
+			pkt_flags = RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS,
+							 lll->phy,
+							 RADIO_PKT_CONF_CTE_DISABLED);
 			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
 					    (sizeof(struct pdu_big_ctrl) + PDU_MIC_SIZE),
-					    pkt_flags);
-		} else {
-			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT,
-					    sizeof(struct pdu_big_ctrl),
 					    pkt_flags);
 		}
 
@@ -1803,9 +1869,7 @@ static void next_chan_calc_seq(struct lll_adv_iso *lll, uint16_t event_counter,
 		uint8_t access_addr[4];
 
 		/* Calculate the Access Address for the next BIS subevent */
-		util_bis_aa_le32((lll->bis_curr + 1U), lll->seed_access_addr,
-				 access_addr);
-		data_chan_id = lll_chan_id(access_addr);
+		data_chan_id = bis_aa_get(lll, (lll->bis_curr + 1U), access_addr);
 
 		/* Calculate the radio channel to use for next BIS */
 		lll->next_chan_use =
@@ -1838,12 +1902,9 @@ static void next_chan_calc_int(struct lll_adv_iso *lll, uint16_t event_counter)
 		uint8_t access_addr[4];
 
 		/* Calculate the Access Address for the next BIS subevent */
-		util_bis_aa_le32((lll->bis_curr + 1U), lll->seed_access_addr,
-				 access_addr);
-
 		interleaved_data_chan =
 			&lll->interleaved_data_chan[lll->bis_curr];
-		interleaved_data_chan->id = lll_chan_id(access_addr);
+		interleaved_data_chan->id = bis_aa_get(lll, (lll->bis_curr + 1U), access_addr);
 
 		/* Calculate the radio channel to use for next BIS */
 		lll->next_chan_use =
@@ -1897,8 +1958,7 @@ static uint8_t next_chan_skip_int(struct lll_adv_iso *lll, uint16_t event_counte
 
 		interleaved_data_chan = &lll->interleaved_data_chan[bis - 1U];
 
-		util_bis_aa_le32(bis, lll->seed_access_addr, access_addr);
-		interleaved_data_chan->id = lll_chan_id(access_addr);
+		interleaved_data_chan->id = bis_aa_get(lll, bis, access_addr);
 
 		chan_use = lll_chan_iso_event(event_counter, interleaved_data_chan->id,
 					      lll->data_chan_map, lll->data_chan_count,

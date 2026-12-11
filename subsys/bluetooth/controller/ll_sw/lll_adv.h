@@ -36,6 +36,11 @@ struct lll_adv_iso {
 	uint8_t seed_access_addr[4];
 	uint8_t base_crc_init[2];
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Seed HPA of the BIG on the LE HDT PHY */
+	uint8_t shpa[PDU_HPA_SIZE];
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	uint16_t lazy_prepare;
 	uint16_t latency_prepare;
 	uint16_t latency_event;
@@ -62,7 +67,7 @@ struct lll_adv_iso {
 	uint8_t num_bis:5;
 	uint8_t bn:3;
 	uint8_t nse:5;
-	uint8_t phy:3;
+	uint8_t phy:5;
 
 	uint32_t sub_interval:20;
 	uint32_t max_pdu:8;

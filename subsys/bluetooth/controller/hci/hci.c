@@ -8801,7 +8801,7 @@ static void le_big_complete(struct pdu_data *pdu_data,
 
 	sys_put_le24(transport_latency_big, sep->latency);
 
-	sep->phy = find_lsb_set(lll->phy);
+	sep->phy = find_lsb_set(PHY_LL(lll->phy));
 	sep->nse = lll->nse;
 	sep->bn = lll->bn;
 	sep->pto = lll->pto;

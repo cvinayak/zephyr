@@ -276,11 +276,14 @@
 /* Radio PHY of a LE HDT PHY direction, emulated using the 4 Mbps radio mode */
 #define PHY_HDT_RADIO(phy, emu_4m) ((((phy) == PHY_HDT) && ((emu_4m) != 0U)) ? \
 				    (PHY_HDT | PHY_4M) : (phy))
+/* Link Layer PHY of a radio PHY, without the 4 Mbps radio mode emulation bit */
+#define PHY_LL(phy)            ((((phy) & PHY_HDT) != 0U) ? PHY_HDT : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define PHY_GFSK(phy)          (phy)
 #define PHY_HDT_RADIO(phy, emu_4m) (phy)
+#define PHY_LL(phy)            (phy)
 #define PDU_HDT_EXTRA(phy)     0U
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
