@@ -8552,7 +8552,9 @@ no_ext_hdr:
 
 		/* Do not report if phy is invalid or unsupported */
 		phy = (bi->chm_phy[4] >> 5);
-		if ((phy > EXT_ADV_AUX_PHY_LE_CODED) ||
+		if (((phy > EXT_ADV_AUX_PHY_LE_CODED) &&
+		     (!IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) ||
+		      (BIT(phy) != PHY_HDT))) ||
 			(!IS_ENABLED(CONFIG_BT_CTLR_PHY_CODED) &&
 			 (phy == EXT_ADV_AUX_PHY_LE_CODED))) {
 			return;

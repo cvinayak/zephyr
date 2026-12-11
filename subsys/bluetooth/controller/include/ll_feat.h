@@ -330,11 +330,19 @@
 #define LL_FEAT_PAGE1_BIT_HDT_ISO_BROADCASTER 0
 #endif /* !CONFIG_BT_CTLR_PHY_HDT || !CONFIG_BT_CTLR_ADV_ISO */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT) && defined(CONFIG_BT_CTLR_SYNC_ISO)
+#define LL_FEAT_PAGE1_BIT_HDT_SYNC_RECEIVER \
+	LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_SYNC_RECEIVER)
+#else /* !CONFIG_BT_CTLR_PHY_HDT || !CONFIG_BT_CTLR_SYNC_ISO */
+#define LL_FEAT_PAGE1_BIT_HDT_SYNC_RECEIVER 0
+#endif /* !CONFIG_BT_CTLR_PHY_HDT || !CONFIG_BT_CTLR_SYNC_ISO */
+
 /* Feature page 1 bits 64 to 127 of this controller, bits 128 to 255 are 0, host controlled
  * bits are added by ll_feat_ext_get()
  */
 #define LL_FEAT_PAGE1            (LL_FEAT_EXT | LL_FEAT_PAGE1_BIT_HDT | \
-				  LL_FEAT_PAGE1_BIT_HDT_ISO_BROADCASTER)
+				  LL_FEAT_PAGE1_BIT_HDT_ISO_BROADCASTER | \
+				  LL_FEAT_PAGE1_BIT_HDT_SYNC_RECEIVER)
 
 /* Highest feature page with at least one bit set */
 #define LL_FEAT_MAX_PAGE         ((LL_FEAT_PAGE1 != 0U) ? 1U : 0U)

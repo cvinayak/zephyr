@@ -486,6 +486,7 @@ void ull_sync_iso_setup(struct ll_sync_iso_set *sync_iso,
 	uint8_t index;
 	uint32_t ret;
 	uint8_t sca;
+	uint8_t phy;
 
 	while (acad_len) {
 		const uint8_t hdr_len = acad[PDU_ADV_DATA_HEADER_LEN_OFFSET];
@@ -532,10 +533,28 @@ void ull_sync_iso_setup(struct ll_sync_iso_set *sync_iso,
 		return;
 	}
 
+	phy = BIT(bi->chm_phy[4] >> 5);
+	if ((phy & PHY_HDT) != 0U) {
+		/* Unencrypted BIG on the LE HDT PHY, Max_PDU limited by the
+		 * emulated LE HDT PHY packet length.
+		 */
+		if (!IS_ENABLED(CONFIG_BT_CTLR_PHY_HDT) || lll->enc ||
+		    (bi->max_pdu > (UINT8_MAX - PDU_HDT_EXTRA(PHY_HDT)))) {
+			return;
+		}
+
+		/* HDT4 using the 4 Mbps radio mode when supported, else HDT2 */
+		phy |= IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) ? PHY_4M : 0U;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		util_shpa_from_saa(lll->seed_access_addr, lll->shpa);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	}
+
 	/* Reset ISO create BIG flag in the periodic advertising context */
 	sync_iso->sync->iso.sync_iso = NULL;
 
-	lll->phy = BIT(bi->chm_phy[4] >> 5);
+	lll->phy = phy;
 
 	lll->num_bis = PDU_BIG_INFO_NUM_BIS_GET(bi);
 	lll->bn = PDU_BIG_INFO_BN_GET(bi);
