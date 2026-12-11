@@ -350,12 +350,14 @@ def slide_phys(prs):
          "Bluetooth"],
         ["Nordic 4M (proprietary)", "BT_CTLR_PHY_4M", "Nrf_4Mbit_0BT6 (GFSK)", "nRF54L",
          "Nordic only"],
+        ["BIG on LE 2M, unencrypted", "PHY_4M, no PHY_HDT", "Nrf_4Mbit_0BT6 (GFSK)",
+         "nRF54L", "Nordic only"],
         ["LE HDT, HDT2 (emulated)", "BT_CTLR_PHY_HDT", "Ble_2Mbit + HDT framing",
          "2M capable nRF", "this emulation"],
         ["LE HDT, HDT3..HDT7.5 (emulated)", "+ BT_CTLR_PHY_4M", "Nrf_4Mbit_0BT6 + HDT framing",
          "nRF54L", "this emulation"],
-    ], [3.1, 2.3, 3.0, 2.3, 1.8], size=12, row_h=0.36)
-    text(s, 0.4, 3.75, 6.1, 3.6, [
+    ], [3.0, 2.3, 3.2, 2.5, 1.5], size=11, row_h=0.32)
+    text(s, 0.4, 4.0, 6.1, 3.4, [
         ("HDT2 and HDT4 on Nordic 2M / 4M: yes, emulated",
          {"bold": True, "color": NAVY}),
         ("HDT2 is sent with the LE 2M radio mode, HDT3 and faster (HDT4) with the "
@@ -370,9 +372,9 @@ def slide_phys(prs):
          "are GFSK only, so the waveform differs; peers interoperate only with the "
          "same emulation (nRF boards, bsim).", {"space": 4, "size": 13}),
     ], size=14)
-    box(s, 6.75, 3.75, 6.15, 0.45, "Plan to interoperate", fill=ORANGE, size=15,
+    box(s, 6.75, 4.0, 6.15, 0.45, "Plan to interoperate", fill=ORANGE, size=15,
         bold=True)
-    text(s, 6.85, 4.25, 6.0, 3.2, [
+    text(s, 6.85, 4.5, 6.0, 2.9, [
         "1. Requires a radio with an LE HDT modem (PSK / QAM, FEC, training "
         "sequences); not possible on current nRF GFSK radios in software.",
         ("2. Done: packet build, HEC-C, HEC-P, CRC-32, and radio mode and air time "
@@ -515,7 +517,8 @@ def slide_timeline(prs):
          {"bold": True, "color": NAVY}),
         ("LE 2M: 780800 bps", {"space": 6}),
         ("Emulated HDT: 644160 bps (330 writes / s)", {"space": 4}),
-        ("Emulated HDT, PF1, 69 octet Data Length: 673440 bps (PF0: 481190 bps)",
+        ("HDT on nRF54L 4 Mbps radio mode: 1073600 bps", {"space": 4}),
+        ("Emulated HDT, PF1, 69 octet DL: 673440 bps (PF0: 481190)",
          {"space": 4}),
         ("Fragmentation 251 -> 242 + 9 costs one extra TX / RX pair per PDU "
          "(2 x 132 us + 2 x 150 us).", {"space": 6}),
@@ -1257,7 +1260,7 @@ def slide_status(prs):
         "M2  HCI and Host support (BT_GAP_LE_PHY_HDT)",
         "M3  LLCP PHY Update with HDT Packet Address (HPA)",
         "M4  LLL emulation on nRF LE 2M (short format, PF0)",
-        "M5  Throughput bsim on HDT: 644160 bps",
+        "M5  Throughput bsim on HDT: 644160 bps (nRF54L 4M: 1073600)",
         "M6  CIS on HDT: LL_CIS_REQ / IND [v2], CIS LLL",
         "M7c ISO Max_PDU cap 242 on HDT",
         "M8a Feature Page Exchange, peer HDT bit check",
@@ -1271,13 +1274,15 @@ def slide_status(prs):
         "M9d ACL PF1, payload windows 2..4 (feature bit 82)",
         "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
         "All bsim targets: nRF52, nRF5340 app/net, nRF54L15 (no S1)",
-        "BIG Broadcaster / Receiver on HDT2 / HDT4, bap_broadcast samples",
+        "BIG on HDT2 / HDT4, bap_broadcast samples",
         "Radio HAL: HDT packet coding, RI to radio mode and air time",
         "CIS on HDT: channel identifier from the HPA, as BIS",
+        "BIG on LE 2M sent on Nordic 4M when HDT is off (HCI reports 2M)",
     ]
     tests = ["throughput_hdt, throughput_hdt_pf1",
              "cis.hdt, cis.hdt_pf1, cis.hdt_pf1_mixed_sdu",
-             "bap_broadcast_sink: broadcast_audio_hdt.sh"]
+             "bap_broadcast_sink: broadcast_audio_hdt.sh",
+             "bap_broadcast_sink.phy_4m: broadcast_audio_phy_4m.sh"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
@@ -1286,9 +1291,9 @@ def slide_status(prs):
     ]
     box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim)", fill=GREEN, size=18, bold=True)
     box(s, 6.85, 1.2, 6.0, 0.5, "Remaining", fill=ORANGE, size=18, bold=True)
-    text(s, 0.6, 1.85, 6.0, 5.4, [(d, {"space": 3}) for d in done]
-         + [("        " + d, {"space": 2, "size": 12, "color": DGREY}) for d in tests],
-         size=13)
+    text(s, 0.6, 1.8, 6.2, 5.6, [(d, {"space": 1}) for d in done]
+         + [("        " + d, {"space": 1, "size": 11, "color": DGREY}) for d in tests],
+         size=12)
     text(s, 6.95, 1.9, 5.8, 5.0, [(d, {"space": 10}) for d in nxt], size=15)
 
 

@@ -78,7 +78,10 @@ by the Nordic proprietary 4M radio mode for HDT3 and faster rates when
 ### M5: Throughput test on HDT
 - [x] `tests/bsim/bluetooth/ll/throughput`: HDT scenario (overlay, script,
       `tests.yaml`), passes on `nrf52_bsim`: 644160 bps on HDT
-      (780800 bps on 2M; 251 octet PDUs fragment into 242 + 9)
+      (780800 bps on 2M; 251 octet PDUs fragment into 242 + 9); with
+      `CONFIG_BT_CTLR_PHY_4M=y` passes on `nrf54l15bsim`: 1073600 bps,
+      HDT rates above 2 Mbps on the 4 Mbps radio mode (needs the
+      zephyr/patches nrf_hw_models patch, `west patch apply`)
 - [ ] Build-only check for `nrf54l15dk/nrf54l15/cpuapp`; moved to M7
 
 ### M6: CIS on HDT (LE Audio)
@@ -217,6 +220,12 @@ Intervals and Nordic proprietary 4M PHY:
 
 - `PHY_4M` is BIT(3), `PHY_HDT` is BIT(4); PHY Update prefers HDT, then 4M,
   then 2M.
+- [x] Without `CONFIG_BT_CTLR_PHY_HDT`, an unencrypted BIG requested on LE 2M
+  is transmitted and received on the 4M radio mode when
+  `CONFIG_BT_CTLR_PHY_4M` is enabled; BIGInfo and HCI report LE 2M (Nordic
+  only, not interoperable with LE 2M receivers). `BYTES2US()` fixed for 4M.
+- [x] `bap_broadcast_sink.phy_4m` passes on nrf54l15bsim with the
+  `zephyr/patches/nrf_hw_models` 4 Mbps RADIO mode patch applied.
 - Feature page 1 is `ll_feat_ext_get() | LL_FEAT_PAGE1` (the host
   controlled bits plus the HDT bits), under
   `CONFIG_BT_CTLR_EXTENDED_FEAT_SET`.

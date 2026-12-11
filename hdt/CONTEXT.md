@@ -344,6 +344,15 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   through for HDT (`HCI_AUX_PHY_TO_HCI_PHY(4)` is `BT_HCI_LE_PHY_HDT`).
 - HDT4 (4M radio mode, nRF54L only) and HDT2 do not interoperate on a BIS,
   the rate is chosen at build time.
+- With `CONFIG_BT_CTLR_PHY_4M=y` and `CONFIG_BT_CTLR_PHY_HDT=n`, an
+  unencrypted BIG on LE 2M uses `lll->phy = PHY_4M` (4M radio mode and
+  timing) in `ull_adv_iso.c` and `ull_sync_iso.c`; `PHY_LL()` maps it back to
+  LE 2M for the BIGInfo and HCI events. Samples: `overlay-phy-4m.conf`,
+  bsim scenario `bluetooth.audio_samples.bsim.bap_broadcast_sink.phy_4m`
+  (nrf54l15bsim, script in `tests_scripts_phy_4m/`). The nRF54L RADIO
+  4 Mbps mode is modelled by
+  `zephyr/patches/nrf_hw_models/0001-RADIO-Add-Nordic-proprietary-4-Mbps-mode-support.patch`
+  (`west patch apply`); without it the model rejects `MODE=9`.
 - Host: `big_phy_to_hci()` maps `BT_GAP_LE_PHY_HDT` (BIT(5)) to the HCI
   BIG PHY BIT(4). BAP Broadcast Source verifies HDT QoS as 2M; the sink
   reports the BIGInfo PHY in `qos->phy`.

@@ -1,0 +1,113 @@
+diff --git a/src/HW_models/NHW_RADIO.c b/src/HW_models/NHW_RADIO.c
+index 781c486..0b1fe07 100644
+--- a/src/HW_models/NHW_RADIO.c
++++ b/src/HW_models/NHW_RADIO.c
+@@ -994,6 +994,13 @@ static void start_Tx(void) {
+     address_len = 4;
+     header_len  = 2;
+     bits_per_us = 2;
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++  } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6) {
++    preamble_len = 2; //2 bytes
++    address_len = 4;
++    header_len  = 2;
++    bits_per_us = 4;
++#endif
+   } else if (nhwra_mode_is_blecoded()) {
+     tx_status.codedphy = true;
+     address_len = 4;
+@@ -1363,6 +1370,10 @@ static void start_Rx(void) {
+     bits_per_us = 1;
+   } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit) {
+     bits_per_us = 2;
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++  } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6) {
++    bits_per_us = 4;
++#endif
+   } else if (nhwra_mode_is_blecoded()) {
+     bits_per_us = 0.125; /* For FEC1 part */
+     rx_status.codedphy = true;
+diff --git a/src/HW_models/NHW_RADIO_timings.c b/src/HW_models/NHW_RADIO_timings.c
+index a3917e2..3d7c4fa 100644
+--- a/src/HW_models/NHW_RADIO_timings.c
++++ b/src/HW_models/NHW_RADIO_timings.c
+@@ -125,7 +125,11 @@ void nrfra_timings_init(void) {
+  */
+ bs_time_t nhwra_timings_get_Rx_chain_delay(void) {
+   int mod_idx = 0;
+-  if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit) {
++  if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++      || NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6
++#endif
++     ) {
+     mod_idx = 1;
+   } else if (nhwra_mode_is_blecoded()) {
+     /* To differentiate we'd need to check if we are in the FEC1 or FEC2 and the CI value */
+@@ -138,7 +142,11 @@ bs_time_t nhwra_timings_get_Rx_chain_delay(void) {
+ 
+ static int get_modidx(void) {
+   int mod_idx = 0;
+-  if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit) {
++  if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++      || NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6
++#endif
++     ) {
+     mod_idx = 1;
+   } else if (nhwra_mode_is_blecoded500()) {
+     mod_idx = 2;
+diff --git a/src/HW_models/NHW_RADIO_utils.c b/src/HW_models/NHW_RADIO_utils.c
+index 1064b78..9ffed49 100644
+--- a/src/HW_models/NHW_RADIO_utils.c
++++ b/src/HW_models/NHW_RADIO_utils.c
+@@ -208,7 +208,11 @@ void nhwra_check_packet_conf(void){
+ 
+   if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_1Mbit) {
+     nrfra_check_ble1M_conf();
+-  } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit) {
++  } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++             || NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6
++#endif
++            ) {
+     nrfra_check_ble2M_conf();
+   } else if (nhwra_mode_is_blecoded()){
+     nrfra_check_bleLR_conf();
+@@ -300,6 +304,10 @@ static p2G4_modulation_t nhra_modulation_from_mode(uint32_t MODE) {
+     modulation = P2G4_MOD_BLE;
+   } else if (MODE == RADIO_MODE_MODE_Ble_2Mbit) {
+     modulation = P2G4_MOD_BLE2M;
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++  } else if (MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6) {
++    modulation = P2G4_MOD_PROP4M;
++#endif
+   } else if (nhwra_mode_is_154()) {
+     modulation = P2G4_MOD_154_250K_DSS;
+   } else if (nhwra_mode_is_blecoded()) {
+@@ -313,6 +321,9 @@ static p2G4_modulation_t nhra_modulation_from_mode(uint32_t MODE) {
+ bool nhwra_mode_is_ble(void) {
+   if ((NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_1Mbit)
+       || (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_2Mbit)
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++      || (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++#endif
+ #if NHW_RADIO_HAS_BLECODED
+       || (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_LR125Kbit)
+       || (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Ble_LR500Kbit)
+@@ -362,6 +373,15 @@ void nhwra_prep_rx_request(p2G4_rxv2_t *rx_req, p2G4_address_t *rx_addresses) {
+     bits_per_us = 2;
+     pre_trunc = 0; //The modem can lose a lot of preamble and sync (~7us), we leave it as 0 by now to avoid a behavior change
+     sync_threshold = 2;
++#if defined(RADIO_MODE_MODE_Nrf_4Mbit_0BT6)
++  } else if (NRF_RADIO_regs.MODE == RADIO_MODE_MODE_Nrf_4Mbit_0BT6) {
++    preamble_length = 2; //2 bytes
++    address_length  = 4;
++    header_length   = 2;
++    bits_per_us = 4;
++    pre_trunc = 0;
++    sync_threshold = 2;
++#endif
+   } else if (nhwra_mode_is_blecoded()) {
+     /* For the FEC2 part */
+     preamble_length = 0;
