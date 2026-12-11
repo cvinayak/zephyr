@@ -247,8 +247,6 @@ struct lll_conn {
 		 * highest rate allowed by both the peers.
 		 */
 		uint8_t ri:3;
-		/* Rate is emulated using the 4 Mbps radio mode */
-		uint8_t emu_4m:1;
 		/* Payloads transmitted per packet, the peer's ACL Rx window
 		 * size when packet format 1 is used, otherwise 1. Set to 1
 		 * before a PHY update instant that stops transmitting on the
@@ -276,13 +274,14 @@ struct lll_conn {
 		 */
 		uint8_t tx_len[3];
 
-		/* PHYs, Rate Indicator and 4 Mbps emulation used in the current
-		 * connection event, latched in LLL prepare. ULL applies a PHY
-		 * update instant before the previous connection event has been
-		 * aborted, its remaining packets use the previous PHY.
+		/* Radio PHYs and Rate Indicator used in the current connection
+		 * event, latched in LLL prepare. The radio PHY of the LE HDT PHY
+		 * is returned by the radio HAL for the Rate Indicator. ULL
+		 * applies a PHY update instant before the previous connection
+		 * event has been aborted, its remaining packets use the
+		 * previous PHY.
 		 */
 		uint8_t phy_tx_event:5;
-		uint8_t emu_4m_event:1;
 		uint8_t :0;
 		uint8_t phy_rx_event:5;
 		uint8_t ri_event:3;
@@ -348,12 +347,12 @@ struct lll_conn {
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 };
 
-/* PHY used to configure the radio, LE HDT PHY may use the 4 Mbps radio mode */
+/* PHY used to configure the radio, latched in LLL prepare */
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-#define LLL_CONN_PHY_TX(lll) PHY_HDT_RADIO((lll)->hdt.phy_tx_event, (lll)->hdt.emu_4m_event)
-#define LLL_CONN_PHY_RX(lll) PHY_HDT_RADIO((lll)->hdt.phy_rx_event, (lll)->hdt.emu_4m_event)
-#define LLL_CONN_PHY_TX_HDT(lll) ((lll)->hdt.phy_tx_event == PHY_HDT)
-#define LLL_CONN_PHY_RX_HDT(lll) ((lll)->hdt.phy_rx_event == PHY_HDT)
+#define LLL_CONN_PHY_TX(lll) ((lll)->hdt.phy_tx_event)
+#define LLL_CONN_PHY_RX(lll) ((lll)->hdt.phy_rx_event)
+#define LLL_CONN_PHY_TX_HDT(lll) (((lll)->hdt.phy_tx_event & PHY_HDT) != 0U)
+#define LLL_CONN_PHY_RX_HDT(lll) (((lll)->hdt.phy_rx_event & PHY_HDT) != 0U)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define LLL_CONN_PHY_TX(lll) ((lll)->phy_tx)
 #define LLL_CONN_PHY_RX(lll) ((lll)->phy_rx)

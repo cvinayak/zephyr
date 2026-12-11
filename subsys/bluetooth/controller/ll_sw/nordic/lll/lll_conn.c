@@ -216,10 +216,11 @@ void lll_conn_prepare_reset(void)
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
 void lll_conn_phy_event_latch(struct lll_conn *lll)
 {
-	lll->hdt.phy_tx_event = lll->phy_tx;
-	lll->hdt.phy_rx_event = lll->phy_rx;
+	lll->hdt.phy_tx_event = (lll->phy_tx == PHY_HDT) ? radio_hdt_phy_get(lll->hdt.ri) :
+						       lll->phy_tx;
+	lll->hdt.phy_rx_event = (lll->phy_rx == PHY_HDT) ? radio_hdt_phy_get(lll->hdt.ri) :
+						       lll->phy_rx;
 	lll->hdt.ri_event = lll->hdt.ri;
-	lll->hdt.emu_4m_event = lll->hdt.emu_4m;
 
 	/* Packet format 1 is only transmitted on the LE HDT PHY, payloads
 	 * CurrentPayloadNumber + 1 onwards are not sent on other PHYs.

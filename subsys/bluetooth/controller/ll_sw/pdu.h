@@ -253,9 +253,10 @@
 #define FSU_FRAME_SPACE_MAX_US 10000U
 
 #if defined(CONFIG_BT_CTLR_PHY_HDT)
-/* LE HDT PHY packets are transmitted using the LE 2M PHY radio mode. In
- * addition to the LE 2M PHY packet fields, an LE HDT PHY packet carries the
- * Control Header, the PDU Header Zone Initial Portion and a 32-bit CRC.
+/* LE HDT PHY packets are transmitted using the radio mode returned by the
+ * radio HAL for the Rate Indicator. In addition to the radio mode packet
+ * fields, an LE HDT PHY packet carries the Control Header, the PDU Header Zone
+ * Initial Portion and a 32-bit CRC.
  */
 #define PDU_HDT_CTRL_HDR_SIZE  8U
 #define PDU_HDT_INIT_SIZE      1U
@@ -264,25 +265,18 @@
 				PDU_HDT_CRC_SIZE)
 /* Radio packet length field is 8-bit, limiting the emulated payload */
 #define PDU_HDT_EMU_PAYLOAD_SIZE_MAX (UINT8_MAX - PDU_HDT_OVERHEAD_SIZE)
-/* Emulated packet time: LE 2M PHY preamble (2), access address (4),
- * header (2) and CRC (3) octets plus the LE HDT PHY overhead, 4 us per octet.
- */
-#define PDU_HDT_EMU_MAX_US(octets) (((octets) + 11U + PDU_HDT_OVERHEAD_SIZE) << 2)
-/* LE HDT PHY rates HDT3 and faster are emulated using the Nordic proprietary
- * 4 Mbps radio mode, indicated by PHY_4M set together with PHY_HDT.
+/* Radio mode of a radio PHY returned by radio_hdt_phy_get(), the Nordic
+ * proprietary 4 Mbps radio mode is indicated by PHY_4M set together with
+ * PHY_HDT, otherwise the LE 2M PHY radio mode.
  */
 #define PHY_GFSK(phy)          ((((phy) & PHY_HDT) != 0U) ? \
 				((((phy) & PHY_4M) != 0U) ? PHY_4M : PHY_2M) : (phy))
-/* Radio PHY of a LE HDT PHY direction, emulated using the 4 Mbps radio mode */
-#define PHY_HDT_RADIO(phy, emu_4m) ((((phy) == PHY_HDT) && ((emu_4m) != 0U)) ? \
-				    (PHY_HDT | PHY_4M) : (phy))
 /* Link Layer PHY of a radio PHY, without the 4 Mbps radio mode emulation bit */
 #define PHY_LL(phy)            ((((phy) & PHY_HDT) != 0U) ? PHY_HDT : (phy))
 #define PDU_HDT_EXTRA(phy)     ((((phy) & PHY_HDT) != 0U) ? \
 				PDU_HDT_OVERHEAD_SIZE : 0U)
 #else /* !CONFIG_BT_CTLR_PHY_HDT */
 #define PHY_GFSK(phy)          (phy)
-#define PHY_HDT_RADIO(phy, emu_4m) (phy)
 #define PHY_LL(phy)            (phy)
 #define PDU_HDT_EXTRA(phy)     0U
 #endif /* !CONFIG_BT_CTLR_PHY_HDT */

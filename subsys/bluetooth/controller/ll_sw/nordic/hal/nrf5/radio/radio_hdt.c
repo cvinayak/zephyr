@@ -913,8 +913,47 @@ void radio_hdt_pkt_configure(uint8_t pdu_type, uint8_t phy)
 						 RADIO_PKT_CONF_CTE_DISABLED));
 }
 
+/* Rates supported by the radio, bit RI - 1 set for each Rate Indicator */
+uint8_t radio_hdt_rates_get(void)
+{
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M)) {
+		return BIT_MASK(RADIO_HDT_RI_7_5M);
+	}
+
+	return BIT(RADIO_HDT_RI_2M - 1U);
+}
+
+/* Radio PHY used to transmit and receive packets at a Rate Indicator, the
+ * value passed to radio_phy_set(), the radio delay and switch functions and
+ * radio_hdt_pkt_configure(). HDT2 is emulated using the LE 2M radio mode,
+ * HDT3 and faster rates using the Nordic proprietary 4 Mbps radio mode.
+ */
+uint8_t radio_hdt_phy_get(uint8_t ri)
+{
+	if (IS_ENABLED(CONFIG_BT_CTLR_PHY_4M) && (ri > RADIO_HDT_RI_2M)) {
+		return PHY_HDT | PHY_4M;
+	}
+
+	return PHY_HDT;
+}
+
+/* Rate Indicator transmitted using a radio PHY returned by radio_hdt_phy_get() */
 uint8_t radio_hdt_ri_get(uint8_t phy)
 {
-	/* Rate emulated by the radio mode used for the LE HDT PHY */
 	return (PHY_GFSK(phy) == PHY_4M) ? RADIO_HDT_RI_4M : RADIO_HDT_RI_2M;
+}
+
+/* Air time in microseconds of a packet format 0 packet with a payload of
+ * octets at a Rate Indicator: the emulated packet, the radio preamble, Access
+ * Address, S0 and LENGTH octets and CRC-24 of the radio mode, the Control
+ * Header, the Initial Portion and the CRC-32.
+ */
+uint32_t radio_hdt_time_get(uint16_t octets, uint8_t ri)
+{
+	const uint8_t phy = PHY_GFSK(radio_hdt_phy_get(ri));
+	const uint32_t len = PDU_PREAMBLE_SIZE(phy) + PDU_ACCESS_ADDR_SIZE +
+			     PDU_HEADER_SIZE + PDU_HDT_OVERHEAD_SIZE + octets +
+			     PDU_CRC_SIZE;
+
+	return (len << 3) >> PDU_PHY_RATE_SHIFT(phy);
 }
