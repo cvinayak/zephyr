@@ -944,6 +944,10 @@ static int setup_broadcast_source(struct bt_bap_broadcast_source **source)
 
 	create_param.params_count = ARRAY_SIZE(subgroup_param);
 	create_param.params = subgroup_param;
+	if (IS_ENABLED(CONFIG_USE_PHY_HDT)) {
+		preset_active.qos.phy = BT_BAP_QOS_CFG_HDT;
+	}
+
 	create_param.qos = &preset_active.qos;
 	create_param.encryption = strlen(CONFIG_BROADCAST_CODE) > 0;
 	create_param.packing = (IS_ENABLED(CONFIG_ISO_PACKING_INTERLEAVED) ?

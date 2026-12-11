@@ -686,7 +686,16 @@ static bool valid_broadcast_source_param(const struct bt_bap_broadcast_source_pa
 		return false;
 	}
 
-	if (bt_audio_verify_qos(qos) != BT_BAP_ASCS_REASON_NONE) {
+	if (qos->phy == BT_BAP_QOS_CFG_HDT) {
+		struct bt_bap_qos_cfg qos_verify = *qos;
+
+		/* LE HDT PHY is not an ASCS PHY value, verify the other parameters */
+		qos_verify.phy = BT_BAP_QOS_CFG_2M;
+		if (bt_audio_verify_qos(&qos_verify) != BT_BAP_ASCS_REASON_NONE) {
+			LOG_DBG("param->qos is invalid");
+			return false;
+		}
+	} else if (bt_audio_verify_qos(qos) != BT_BAP_ASCS_REASON_NONE) {
 		LOG_DBG("param->qos is invalid");
 		return false;
 	}

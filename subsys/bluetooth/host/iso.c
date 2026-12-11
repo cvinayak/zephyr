@@ -1090,7 +1090,7 @@ static bool valid_chan_io_qos(const struct bt_iso_chan_io_qos *io_qos, bool is_t
 			      bool is_broadcast, bool advanced)
 {
 	if (!IN_RANGE(io_qos->phy, BT_GAP_LE_PHY_1M, BT_GAP_LE_PHY_CODED) &&
-	    (is_broadcast || (io_qos->phy != BT_GAP_LE_PHY_HDT))) {
+	    (io_qos->phy != BT_GAP_LE_PHY_HDT)) {
 		LOG_DBG("Invalid PHY %u", io_qos->phy);
 
 		return false;
@@ -2737,6 +2737,16 @@ int bt_iso_big_register_cb(struct bt_iso_big_cb *cb)
 }
 
 #if defined(CONFIG_BT_ISO_BROADCASTER)
+/* HCI BIG parameter PHY bit for a GAP PHY, the LE HDT PHY has a different bit */
+static uint8_t big_phy_to_hci(uint8_t gap_phy)
+{
+	if (gap_phy == BT_GAP_LE_PHY_HDT) {
+		return BT_HCI_ISO_PHY_HDT;
+	}
+
+	return gap_phy;
+}
+
 static int hci_le_create_big(struct bt_le_ext_adv *padv, struct bt_iso_big *big,
 			     struct bt_iso_big_create_param *param)
 {
@@ -2767,7 +2777,7 @@ static int hci_le_create_big(struct bt_le_ext_adv *padv, struct bt_iso_big *big,
 	req->max_sdu = sys_cpu_to_le16(qos->sdu);
 	req->max_latency = sys_cpu_to_le16(param->latency);
 	req->rtn = qos->rtn;
-	req->phy = qos->phy;
+	req->phy = big_phy_to_hci(qos->phy);
 	req->packing = param->packing;
 	req->framing = param->framing;
 	req->encryption = param->encryption;
@@ -2828,7 +2838,7 @@ static int hci_le_create_big_test(const struct bt_le_ext_adv *padv, struct bt_is
 	req->nse = qos->num_subevents;
 	req->max_sdu = sys_cpu_to_le16(qos->tx->sdu);
 	req->max_pdu = sys_cpu_to_le16(qos->tx->max_pdu);
-	req->phy = qos->tx->phy;
+	req->phy = big_phy_to_hci(qos->tx->phy);
 	req->packing = param->packing;
 	req->framing = param->framing;
 	req->bn = qos->tx->burst_number;

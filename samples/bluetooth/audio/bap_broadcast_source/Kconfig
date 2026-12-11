@@ -55,6 +55,22 @@ config ISO_PACKING_INTERLEAVED
 	help
 	  Use interleaved packing between BIS ISO stream subevents.
 
+config USE_PHY_HDT
+	bool "Broadcast on the LE HDT PHY [EXPERIMENTAL]"
+	select EXPERIMENTAL
+	help
+	  Create the BIG on the LE HDT PHY. With the Zephyr Controller on
+	  nRF54L Series the BIG is transmitted at the HDT4 rate using the
+	  Nordic proprietary 4 Mbps radio mode, otherwise at the HDT2 rate
+	  using the LE 2M radio mode. Encryption is not supported on the LE
+	  HDT PHY.
+
+configdefault BT_CTLR_PHY_HDT
+	default y if USE_PHY_HDT
+
+configdefault BT_CTLR_PHY_4M
+	default y if USE_PHY_HDT
+
 config SDU_METRICS_PRINT_INTERVAL
 	int "SDU transmission metrics print interval in seconds"
 	default 10
