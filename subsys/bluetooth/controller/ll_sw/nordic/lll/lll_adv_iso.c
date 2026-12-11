@@ -14,6 +14,7 @@
 #include "hal/cpu.h"
 #include "hal/ccm.h"
 #include "hal/radio.h"
+#include "hal/radio_hdt.h"
 #include "hal/ticker.h"
 
 #include "util/util.h"
@@ -1186,27 +1187,22 @@ static void pkt_tx_set(const struct lll_adv_iso *lll, uint8_t bis, const uint8_t
 		/* BIS PDU Header Zone has no Rx Portion, Initial Portion
 		 * MD/CIE field is CSTF.
 		 */
-		const struct lll_hdt_hdr hdr = {
+		const struct radio_hdt_hdr hdr = {
 			.cnt = 1U,
 			.sn = pdu->cssn,
 			.md_cie = pdu->cstf,
 			.ll_id = pdu->ll_id,
 			.len = pdu->len,
-			.ri = ((lll->phy & PHY_4M) != 0U) ? LLL_HDT_RI_4M : LLL_HDT_RI_2M,
-			.snr = LLL_HDT_SNR_NONE,
+			.ri = radio_hdt_ri_get(lll->phy),
+			.snr = RADIO_HDT_SNR_NONE,
 		};
 		uint8_t hpa[PDU_HPA_SIZE];
 
 		util_bis_hpa_le40(bis, lll->shpa, hpa);
-		lll_hdt_tx_pkt_build(hpa, crc_init, &hdr, pdu->payload);
-
 		if (max_len != 0U) {
-			radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, UINT8_MAX,
-					    RADIO_PKT_CONF_FLAGS(RADIO_PKT_CONF_PDU_TYPE_BIS,
-								 PHY_GFSK(lll->phy),
-								 RADIO_PKT_CONF_CTE_DISABLED));
+			radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_BIS, lll->phy);
 		}
-		radio_pkt_tx_set(lll_hdt_tx_pkt_get());
+		radio_hdt_tx_pkt_set(hpa, crc_init, &hdr, pdu->payload);
 
 		return;
 	}
