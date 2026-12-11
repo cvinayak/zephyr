@@ -34,5 +34,6 @@ app=tests/bsim/bluetooth/ll/cis conf_overlay=overlay-acl_first_ft_cen_skip_2_se.
 app=tests/bsim/bluetooth/ll/cis conf_overlay=overlay-acl_first_ft_cen_skip_4_se.conf compile
 app=tests/bsim/bluetooth/ll/cis conf_overlay=overlay-hdt.conf compile
 app=tests/bsim/bluetooth/ll/cis conf_overlay=overlay-hdt_pf1.conf compile
+app=tests/bsim/bluetooth/ll/cis conf_overlay=overlay-hdt_pf1_mixed_sdu.conf compile
 
 wait_for_background_jobs

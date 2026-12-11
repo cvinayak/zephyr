@@ -82,6 +82,14 @@ config TEST_USE_HDT_PF1
 	  Use a burst number of 2 and SDUs shorter than half the Max_PDU so
 	  that the Central transmits 2 payloads in a packet format 1 packet.
 
+config TEST_HDT_PF1_MIXED_SDU
+	bool "Interleave SDUs of Max_PDU length with the short SDUs"
+	depends on TEST_USE_HDT_PF1
+	help
+	  Every fourth SDU is as long as the Max_PDU, so that it does not fit
+	  in a packet format 1 packet with another payload and the CIS event
+	  transmits one payload per packet in its subevents.
+
 config BT_CTLR_SCAN_UNRESERVED
 	default y if TEST_CONNECT_ACL_FIRST
 	help
