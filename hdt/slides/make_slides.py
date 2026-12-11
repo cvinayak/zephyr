@@ -155,9 +155,9 @@ def slide_title(prs):
     text(s, 0.6, 4.5, 12.1, 2.2, [
         ("Bluetooth LE High Data Throughput (Core v7.0), branch github_hdt", {"size": 20}),
         ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2..HDT7.5, "
-         "ACL packet format 1 with payload windows 2..4, no encryption",
+         "ACL and CIS packet format 1 with payload windows 2..4, no encryption",
          {"size": 18, "color": DGREY, "space": 10}),
-        ("Next: CIS packet format 1 and payload windows, Link Quality Feedback",
+        ("Next: Link Quality Feedback, BIS / Sync on HDT, encryption",
          {"size": 18, "color": DGREY, "space": 4}),
     ])
 
@@ -333,6 +333,54 @@ def slide_formats(prs):
         ("Emulation limit: 8-bit nRF LENGTH caps the payload at 242 octets per packet.",
          {"space": 4, "color": DGREY}),
     ], size=14)
+
+
+def slide_phys(prs):
+    s = new_slide(prs, "PHYs in the Controller and the radio mode used on air")
+    table(s, 0.4, 1.05, 12.5, [
+        ["PHY (Controller)", "Kconfig", "nRF radio mode on air", "SoCs",
+         "Interop"],
+        ["LE 1M", "always", "Ble_1Mbit (GFSK)", "all nRF", "Bluetooth"],
+        ["LE 2M", "BT_CTLR_PHY_2M", "Ble_2Mbit (GFSK)", "nRF52, 53, 54L",
+         "Bluetooth"],
+        ["LE Coded S2 / S8", "BT_CTLR_PHY_CODED", "Ble_LR125/500Kbit", "nRF52811/20/33/40, 53, 54L",
+         "Bluetooth"],
+        ["Nordic 4M (proprietary)", "BT_CTLR_PHY_4M", "Nrf_4Mbit_0BT6 (GFSK)", "nRF54L",
+         "Nordic only"],
+        ["LE HDT, HDT2 (emulated)", "BT_CTLR_PHY_HDT", "Ble_2Mbit + HDT framing",
+         "2M capable nRF", "this emulation"],
+        ["LE HDT, HDT3..HDT7.5 (emulated)", "+ BT_CTLR_PHY_4M", "Nrf_4Mbit_0BT6 + HDT framing",
+         "nRF54L", "this emulation"],
+    ], [3.1, 2.3, 3.0, 2.3, 1.8], size=12, row_h=0.36)
+    text(s, 0.4, 3.75, 6.1, 3.6, [
+        ("HDT2 and HDT4 on Nordic 2M / 4M: yes, emulated",
+         {"bold": True, "color": NAVY}),
+        ("HDT2 is sent with the LE 2M radio mode, HDT3 and faster (HDT4) with the "
+         "Nordic 4M mode when BT_CTLR_PHY_4M is enabled (nRF54L); without it the "
+         "Controller offers HDT2 only. Framing, HPA access address, HEC-C, CRC-32, "
+         "packet formats, windows and air time follow Core v7.0.", {"space": 4}),
+        ("Interoperable with compliant LE HDT radios: no", {"bold": True, "color": RED,
+                                                            "space": 10}),
+        ("The LE HDT PHY (Vol 6 Part A 7) uses coherent pi/4 QPSK (HDT2, HDT3), 8PSK "
+         "(HDT4) and 16QAM (HDT6, HDT7.5), convolutional coding with puncturing, "
+         "training sequences and a 2 Mb/s rate 1/2 Control Header. nRF52/53/54L radios "
+         "are GFSK only, so the waveform differs; peers interoperate only with the "
+         "same emulation (nRF boards, bsim).", {"space": 4, "size": 13}),
+    ], size=14)
+    box(s, 6.75, 3.75, 6.15, 0.45, "Plan to interoperate", fill=ORANGE, size=15,
+        bold=True)
+    text(s, 6.85, 4.25, 6.0, 3.2, [
+        "1. Requires a radio with an LE HDT modem (PSK / QAM, FEC, training "
+        "sequences); not possible on current nRF GFSK radios in software.",
+        ("2. Keep the LL, LLCP, HCI and LLL HDT code PHY agnostic; move packet build, "
+         "HEC-C and CRC-32 behind the radio HAL (hal_radio_phy_mode_get, HDT Tx / Rx "
+         "hooks) so a modem does them in hardware.", {"space": 4}),
+        ("3. Until then, mark the emulation as non compliant: separate Kconfig and "
+         "keep feature bits 77..85 off towards unknown peers (vendor check) so "
+         "compliant peers never select HDT with it.", {"space": 4}),
+        ("4. Validate with an HDT capable tester (RF PHY and LL conformance) once "
+         "silicon is available.", {"space": 4}),
+    ], size=13)
 
 
 def slide_packet(prs):
@@ -1017,6 +1065,7 @@ def main():
     slide_cis_msc(prs)
     slide_packet(prs)
     slide_formats(prs)
+    slide_phys(prs)
     slide_timeline(prs)
     slide_cpu(prs)
     slide_pf1_acl_timing(prs)
