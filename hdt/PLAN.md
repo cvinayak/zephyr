@@ -202,6 +202,12 @@ Portion in packet format 1, payloads split into blocks on Tx, MIC.
       `hal/radio_hdt.h`; LL, LLCP, HCI and the LLL protocol part (ack,
       payload windows, PF1 payload selection) stay PHY agnostic, so a
       radio with an LE HDT modem implements the HAL in hardware
+- [x] Radio mode and air time from RI: `radio_hdt_rates_get()`,
+      `radio_hdt_phy_get(ri)`, `radio_hdt_time_get(octets, ri)`; the LL
+      stores only the RI (no 4M emulation state, `PHY_HDT_RADIO` and
+      `PDU_HDT_EMU_MAX_US` removed)
+- [x] CIS on HDT: channel identifier HPA[39:24] ^ HPA[15:0], as for BIS
+      (was derived from the Access Address)
 
 ## Rebase on github_bt_ctlr_next
 

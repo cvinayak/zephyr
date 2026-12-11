@@ -375,9 +375,9 @@ def slide_phys(prs):
     text(s, 6.85, 4.25, 6.0, 3.2, [
         "1. Requires a radio with an LE HDT modem (PSK / QAM, FEC, training "
         "sequences); not possible on current nRF GFSK radios in software.",
-        ("2. Done: packet build, HEC-C, HEC-P and CRC-32 are behind the radio HAL "
-         "(hal/radio_hdt.h, radio_hdt.c). Remaining: radio mode and air time from RI, "
-         "so a modem does them in hardware.", {"space": 4}),
+        ("2. Done: packet build, HEC-C, HEC-P, CRC-32, and radio mode and air time "
+         "from RI are behind the radio HAL (hal/radio_hdt.h, radio_hdt.c), so a "
+         "modem does them in hardware.", {"space": 4}),
         ("3. Until then, mark the emulation as non compliant: separate Kconfig and "
          "keep feature bits 77..85 off towards unknown peers (vendor check) so "
          "compliant peers never select HDT with it.", {"space": 4}),
@@ -777,7 +777,8 @@ def slide_pf1_cig_timing(prs):
     ], size=12)
     text(s, 6.85, 5.15, 6.2, 2.3, [
         ("CPU", {"bold": True, "color": NAVY}),
-        ("CIS prepare: channel, AA = HPA, TX build for SE1.", {"space": 3}),
+        ("CIS prepare: channel (id = HPA[39:24] ^ HPA[15:0]), AA = HPA, TX build "
+         "for SE1.", {"space": 3}),
         ("RX ISR: ack, enqueue extra payloads, build the next subevent TX "
          "(lll_hdt_cis_tx_pkt_set).", {"space": 2}),
         ("ACL event is scheduled in the ISO interval gap when its anchor falls "
@@ -1056,7 +1057,7 @@ def slide_big_msc(prs):
     arrow("CH", "CC", "HCI_LE_Create_BIG: PHY bit 4 HDT,\nEncryption = 0", lines_=2,
           size=11)
     box(s, lanes["CC"] + 0.15, y[0] + 0.02, 2.05, 0.46, "Random Seed HPA\n"
-        "HDT4 if PHY_4M, else HDT2", fill=GREEN, size=10, line=DGREY)
+        "HDT4 if radio has it, else HDT2", fill=GREEN, size=10, line=DGREY)
     step(0.56)
     arrow("CC", "CH", "HCI_LE_Create_BIG_Complete (PHY 0x05)", size=11)
     step(0.34)
@@ -1225,7 +1226,9 @@ def slide_hal(prs):
     box(s, 6.95, 1.15, 5.9, 0.45, "Radio HAL (hal/radio_hdt.h)", fill=LBLUE, size=15,
         bold=True)
     text(s, 7.05, 1.7, 5.8, 3.0, [
-        ("radio_hdt_pkt_configure(pdu_type, phy), radio_hdt_ri_get(phy)", {}),
+        ("radio_hdt_rates_get(), radio_hdt_phy_get(ri), radio_hdt_time_get(octets, ri)",
+         {}),
+        ("radio_hdt_pkt_configure(pdu_type, phy), radio_hdt_ri_get(phy)", {"space": 4}),
         ("radio_hdt_tx_pkt_set(hpa, crc_init, hdr, payloads)", {"space": 4}),
         ("radio_hdt_rx_pkt_set(), radio_hdt_rx_pkt_parse(), "
          "radio_hdt_rx_payload_copy()", {"space": 4}),
@@ -1233,16 +1236,17 @@ def slide_hal(prs):
          "HEC-P, CRC-32 in software on the 2M / 4M GFSK radio", {"space": 4}),
     ], size=13)
     line(s, 6.3, 2.4, 6.95, 2.4, head=True)
-    box(s, 0.5, 4.4, 12.35, 0.45, "Still PHY specific in the Link Layer (next step)",
-        fill=ORANGE, size=15, bold=True)
+    box(s, 0.5, 4.4, 12.35, 0.45, "Radio mode and air time from the Rate Indicator",
+        fill=GREEN, size=15, bold=True)
     text(s, 0.6, 4.95, 12.2, 2.4, [
-        ("PHY_GFSK, PHY_HDT_RADIO, PHY_LL, PDU_HDT_EMU_* in pdu.h, used for air time "
-         "(PDU_*_US) and radio mode", {}),
-        ("4M emulation state: lll_conn hdt.emu_4m, CIS hdt.tx_4m / rx_4m from RI > 1, "
-         "BIG PHY_4M flag", {"space": 4}),
-        ("To complete: HAL maps RI to the radio mode and returns packet air time, so "
-         "an LE HDT modem can replace the emulation without Link Layer changes.",
-         {"space": 4, "color": DGREY}),
+        ("The Link Layer stores only the RI: ACL hdt.ri, CIS hdt.ri (Tx) and hdt.ri_rx; "
+         "the BIG uses HDT4 when radio_hdt_rates_get() has it, else HDT2", {}),
+        ("radio_hdt_phy_get(ri) returns the radio PHY, latched per ACL event and passed "
+         "to radio_phy_set() and the delay functions (nRF: HDT2 on 2M, HDT3+ on 4M)",
+         {"space": 4}),
+        ("radio_hdt_rates_get() gives the rates offered in LLCP; radio_hdt_time_get() "
+         "the air time for the HDT Data Length. Remaining in pdu.h: PHY_GFSK / PHY_LL "
+         "for the generic PDU_*_US macros.", {"space": 4, "color": DGREY}),
     ], size=13)
 
 
@@ -1268,7 +1272,8 @@ def slide_status(prs):
         "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
         "All bsim targets: nRF52, nRF5340 app/net, nRF54L15 (no S1)",
         "BIG Broadcaster / Receiver on HDT2 / HDT4, bap_broadcast samples",
-        "HDT packet coding moved to the radio HAL (radio_hdt.c)",
+        "Radio HAL: HDT packet coding, RI to radio mode and air time",
+        "CIS on HDT: channel identifier from the HPA, as BIS",
     ]
     tests = ["throughput_hdt, throughput_hdt_pf1",
              "cis.hdt, cis.hdt_pf1, cis.hdt_pf1_mixed_sdu",
@@ -1278,7 +1283,6 @@ def slide_status(prs):
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
         "M11 HDT test mode, CIG Parameters [v2], CIS Established [v3]",
-        "HAL: radio mode and air time from RI (remove PHY_GFSK from LL)",
     ]
     box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim)", fill=GREEN, size=18, bold=True)
     box(s, 6.85, 1.2, 6.0, 0.5, "Remaining", fill=ORANGE, size=18, bold=True)
