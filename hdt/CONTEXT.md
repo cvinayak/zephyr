@@ -134,9 +134,12 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   slower PHY is involved; `ull_conn_lll_max_tx_octets_get` deducts
   `PDU_HDT_OVERHEAD_SIZE`.
 
-- LLL (`lll_hdt.c`, shared by ACL and CIS): `lll_hdt_tx_pkt_build()` /
-  `lll_hdt_rx_pkt_parse()` convert between PDUs and static radio buffers
-  `hdt_tx_pkt` / `hdt_rx_pkt`. HEC-C is a bitwise 24-bit LFSR preset with bit-reversed
+- Radio HAL (`hal/radio_hdt.h`, nRF implementation
+  `hal/nrf5/radio/radio_hdt.c`): `radio_hdt_tx_pkt_set()` /
+  `radio_hdt_rx_pkt_parse()` build and parse the packet in static radio
+  buffers, `radio_hdt_rx_payload_copy()` copies a received payload. The
+  LLL (`lll_hdt.c`, shared by ACL, CIS and BIS) passes packet fields and
+  payloads and keeps ack, payload windows and PF1 selection. HEC-C is a bitwise 24-bit LFSR preset with bit-reversed
   HPA[23:0] over the first 33 Control Header bits. CRC32 uses
   `crc32_ieee_update()` with preset bitrev32(CRCInit | (CRCInit[7:0] ^ 0xFF)
   << 24).
@@ -323,6 +326,21 @@ Two parameter sets, GFSK and HDT. HDT octets 27..8175, time 265..3357 us.
   PF1 packet with 2 payloads and CIE in SE1. `cis.hdt_pf1_mixed_sdu`
   sends every fourth SDU with 200 octets (Max_PDU), so the events with it
   use PF0 with one payload per subevent; receivers check SDU lengths.
+
+### BIS and ISO Sync Receiver (M11)
+
+- BIGInfo PHY field 4 is HDT; the HDT BIS access address is from the
+  SHPA in the BIGInfo. Only PF0 with one payload per PDU, no control
+  subevent on HDT, unencrypted BIGs only, Max_PDU up to 242 (so BN 2 for a
+  247 octet SDU, which needs enough ISO Tx buffers).
+- `ull_sync_iso.c` rejects an HDT BIGInfo when HDT is disabled, the BIG is
+  encrypted or Max_PDU is too large; `hci.c` lets the BIGInfo report
+  through for HDT (`HCI_AUX_PHY_TO_HCI_PHY(4)` is `BT_HCI_LE_PHY_HDT`).
+- HDT4 (4M radio mode, nRF54L only) and HDT2 do not interoperate on a BIS,
+  the rate is chosen at build time.
+- Host: `big_phy_to_hci()` maps `BT_GAP_LE_PHY_HDT` (BIT(5)) to the HCI
+  BIG PHY BIT(4). BAP Broadcast Source verifies HDT QoS as 2M; the sink
+  reports the BIGInfo PHY in `qos->phy`.
 
 ### bsim targets
 

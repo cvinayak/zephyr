@@ -186,7 +186,22 @@ Portion in packet format 1, payloads split into blocks on Tx, MIC.
 
 ### M11: Remaining HCI and ISO
 - [ ] `HCI_LE_Set_CIG_Parameters` [v2], `HCI_LE_CIS_Established` [v3]
-- [ ] BIS and Sync on HDT, HDT test mode commands
+- [x] BIS and Sync on HDT: Broadcast ISO and ISO Sync Receiver on the HDT
+      PHY (BIGInfo PHY 4, SHPA, PF0, unencrypted, Max_PDU up to 242),
+      feature bit 85, BIGInfo report filter in HCI; Host `iso.c` maps
+      `BT_GAP_LE_PHY_HDT` to the HCI BIG PHY; BAP `BT_BAP_QOS_CFG_HDT` for
+      a Broadcast Source; `bap_broadcast_source` `overlay-hdt.conf`
+      (48_6_1, HDT4 on nRF54L) and `bap_broadcast_sink` `overlay-hdt.conf`
+      (HDT or legacy as in the BIGInfo). Bsim audio_samples
+      `broadcast_audio_hdt.sh`
+- [ ] HDT test mode commands
+
+### M12: Radio HAL
+- [x] Packet build and parse, HEC-C, HEC-P and CRC-32 moved from
+      `lll_hdt.c` to `hal/nrf5/radio/radio_hdt.c` behind
+      `hal/radio_hdt.h`; LL, LLCP, HCI and the LLL protocol part (ack,
+      payload windows, PF1 payload selection) stay PHY agnostic, so a
+      radio with an LE HDT modem implements the HAL in hardware
 
 ## Rebase on github_bt_ctlr_next
 
@@ -215,6 +230,7 @@ The HDT throughput, CIS HDT and ll/conn, ll/cis bsim tests pass.
 ## Slides
 
 `hdt/slides/hdt_overview.pptx` and its PDF export: PHY update and CIS
-message sequence charts (HCI and LL PDUs), packet format and coverage, CPU
+message sequence charts (HCI and LL PDUs), BIG message sequence chart,
+packet formats (ACL, CIS, BIG), coverage (ACL, CIS, BIG/BIS), radio HAL, CPU
 timing against TX/RX, PDU timeline, measured throughput and milestones. Regenerate with `python3 hdt/slides/make_slides.py` (needs
 python-pptx; PDF via LibreOffice).
