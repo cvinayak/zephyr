@@ -277,13 +277,51 @@ int util_saa_le32(uint8_t *dst, uint8_t handle)
 }
 #endif /* CONFIG_BT_CTLR_ADV_ISO */
 
-#if defined(CONFIG_BT_CTLR_ADV_ISO) || defined(CONFIG_BT_CTLR_SYNC_ISO)
-void util_bis_aa_le32(uint8_t bis, uint8_t *saa, uint8_t *dst)
+#if defined(CONFIG_BT_CTLR_ADV_ISO) && defined(CONFIG_BT_CTLR_PHY_HDT)
+void util_shpa_le40(uint8_t *dst, uint8_t handle)
 {
-	/* Refer to Bluetooth Core Specification Version 5.2 Vol 6, Part B,
-	 * section 2.1.2 Access Address
+	/* Refer to Bluetooth Core Specification Version 7.0 Vol 6, Part B,
+	 * section 2.7.1.1 HDT Packet Address.
+	 *
+	 * The HPA 30 and HPA 24 bits of the SHPA and of all the HPAs derived
+	 * from it are equal, the DW having zero bits 30 and 24, hence none is
+	 * the invalid HPA 0x8E_8942_BED6.
 	 */
-	uint8_t dwh[2]; /* Holds the two most significant bytes of DW */
+	uint16_t shpa_lsb;
+	uint8_t shpa_15;
+	uint8_t bits;
+
+	lll_csrand_get(dst, PDU_HPA_SIZE);
+
+	/* For any pair of BIGs transmitted by the same device, the SHPA 15-0
+	 * values shall differ in at least two bits, use 3 times the handle as
+	 * in the SAA.
+	 */
+	shpa_lsb = sys_get_le16(dst);
+	bits = find_msb_set(CONFIG_BT_CTLR_ADV_ISO_SET * 0x03);
+	shpa_lsb &= ~BIT_MASK(bits);
+	shpa_lsb |= (handle * 0x03);
+	sys_put_le16(shpa_lsb, dst);
+
+	/* SHPA 23-16 = 0xFF - SHPA 15-8 */
+	dst[2] = 0xFF - dst[1];
+
+	/* SHPA 27 = SHPA 15, SHPA 30 = SHPA 24 != SHPA 15, SHPA 31 = 1 */
+	shpa_15 = (dst[1] >> 7) & 0x01;
+	dst[3] &= ~(BIT(6) | BIT(3) | BIT(0));
+	dst[3] |= BIT(7) | (shpa_15 << 3) | ((shpa_15 ^ 0x01) << 6) | (shpa_15 ^ 0x01);
+
+	/* SHPA 33 = 0 */
+	dst[4] &= ~BIT(1);
+}
+#endif /* CONFIG_BT_CTLR_ADV_ISO && CONFIG_BT_CTLR_PHY_HDT */
+
+#if defined(CONFIG_BT_CTLR_ADV_ISO) || defined(CONFIG_BT_CTLR_SYNC_ISO)
+/* Two most significant octets of the BIS diversifier word, applied to the SAA
+ * octets 3 and 2, or to the SHPA octets 4 and 3.
+ */
+static void bis_dw_get(uint8_t bis, uint8_t *dwh)
+{
 	uint8_t d;
 
 	/* 8-bits for d is enough due to wrapping math and requirement to do
@@ -303,6 +341,16 @@ void util_bis_aa_le32(uint8_t bis, uint8_t *saa, uint8_t *dst)
 	/* Set the bits 25 to 17 of DW */
 	dwh[1] |= (d & 0x02) | ((d >> 6) & 0x01);
 	dwh[0] = ((d & 0x02) << 6) | (d & 0x30) | ((d & 0x0C) >> 1);
+}
+
+void util_bis_aa_le32(uint8_t bis, const uint8_t *saa, uint8_t *dst)
+{
+	/* Refer to Bluetooth Core Specification Version 5.2 Vol 6, Part B,
+	 * section 2.1.2 Access Address
+	 */
+	uint8_t dwh[2]; /* Holds the two most significant bytes of DW */
+
+	bis_dw_get(bis, dwh);
 
 	/* Most significant 16-bits of SAA XOR DW, least significant 16-bit are
 	 * zeroes, needing no operation on them.
@@ -311,6 +359,35 @@ void util_bis_aa_le32(uint8_t bis, uint8_t *saa, uint8_t *dst)
 	dst[3] ^= dwh[1];
 	dst[2] ^= dwh[0];
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+void util_bis_hpa_le40(uint8_t bis, const uint8_t *shpa, uint8_t *dst)
+{
+	/* Refer to Bluetooth Core Specification Version 7.0 Vol 6, Part B,
+	 * section 2.7.1.1 HDT Packet Address, the DW is the BIS Access Address
+	 * DW shifted left by 8 bits.
+	 */
+	uint8_t dwh[2];
+
+	bis_dw_get(bis, dwh);
+
+	memcpy(dst, shpa, PDU_HPA_SIZE);
+	dst[4] ^= dwh[1];
+	dst[3] ^= dwh[0];
+}
+
+void util_shpa_from_saa(const uint8_t *saa, uint8_t *dst)
+{
+	/* SeedAccessAddress 15-0 is SHPA 15-0, SeedAccessAddress 31-16 is
+	 * SHPA 39-24, and SHPA 23-16 is 0xFF - SHPA 15-8.
+	 */
+	dst[0] = saa[0];
+	dst[1] = saa[1];
+	dst[2] = 0xFF - saa[1];
+	dst[3] = saa[2];
+	dst[4] = saa[3];
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_ADV_ISO || CONFIG_BT_CTLR_SYNC_ISO*/
 
 /** @brief Get a bit aligned value from a byte array
