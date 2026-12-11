@@ -157,7 +157,8 @@ def slide_title(prs):
         ("Scope: ACL and CIS on HDT, short format and packet format 0, HDT2..HDT7.5, "
          "ACL and CIS packet format 1 with payload windows 2..4, no encryption",
          {"size": 18, "color": DGREY, "space": 10}),
-        ("Next: Link Quality Feedback, BIS / Sync on HDT, encryption",
+        ("BIG Broadcaster and Synchronized Receiver on HDT2 / HDT4 (PF0). "
+         "Next: Link Quality Feedback, encryption",
          {"size": 18, "color": DGREY, "space": 4}),
     ])
 
@@ -307,23 +308,24 @@ def slide_cis_msc(prs):
 def slide_formats(prs):
     s = new_slide(prs, "HDT packet formats: implementation coverage")
     table(s, 0.4, 1.1, 12.5, [
-        ["Packet format / feature (Core v7.0, Vol 6 Part B 2.7)", "ACL", "CIS", "Notes"],
-        ["Short format (RI = 0): Control Header only, MD / CIE", "Yes", "Yes",
+        ["Packet format / feature (Core v7.0, Vol 6 Part B 2.7)", "ACL", "CIS", "BIG",
+         "Notes"],
+        ["Short format (RI = 0): Control Header only, MD / CIE", "Yes", "Yes", "-",
          "ack-only; CIS Null PDU"],
-        ["PF0 (PFI = 0), one PDU, Initial Portion, CRC-32", "Yes", "Yes",
-         "RI = 1 (HDT2) to 5 (HDT7.5)"],
-        ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes",
+        ["PF0 (PFI = 0), one PDU, Initial Portion, CRC-32", "Yes", "Yes", "Yes",
+         "BIS: CSSN / CSTF, no Rx Portion"],
+        ["PF0 Extended Header (XHP): length, Link Quality, Stop, NPI", "Yes", "Yes", "No",
          "Stop on ACL only; LQ not reported"],
-        ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "invalid RxPP: 0x49"],
-        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "Yes",
+        ["PF0 Rx Portion (RxPP)", "Yes", "Yes", "-", "invalid RxPP: 0x49"],
+        ["PF1 (PFI = 1): blocks, Tx / Rx Portions, PHY INT", "Yes", "Yes", "-",
          "bit 82; Tx one block per payload"],
-        ["Payload window 2..4 (HDT Config exchange)", "Yes", "Yes",
+        ["Payload window 2..4 (HDT Config exchange)", "Yes", "Yes", "-",
          "Rx window <= Rx buffers"],
-        ["Rates HDT3 / HDT4 / HDT6 / HDT7.5 (RI = 2..5)", "Yes", "Yes",
-         "HDT2 on 2M, HDT3+ on 4M (not run)"],
-        ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "refused on HDT"],
-        ["BIS / Sync on HDT, HDT test packets", "-", "-", "not started"],
-    ], [6.3, 0.9, 0.9, 4.4], size=13, row_h=0.42)
+        ["Rates HDT2..HDT7.5 (RI = 1..5)", "Yes", "Yes", "HDT2, 4",
+         "HDT3+ on Nordic 4M (nRF54L)"],
+        ["MIC 64 / 128-bit, Encryption Key Schedule", "No", "No", "No", "refused on HDT"],
+        ["HDT test packets", "-", "-", "-", "not started"],
+    ], [5.9, 0.8, 0.8, 1.0, 4.0], size=13, row_h=0.42)
     text(s, 0.4, 5.55, 12.5, 1.8, [
         ("Implemented: the short format and packet format 0 with Extended Header and Rx "
          "Portion, rates HDT2 to HDT7.5, ACL and CIS packet format 1.",
@@ -1015,6 +1017,234 @@ def slide_pf1_cig_msc(prs):
     ])
 
 
+def slide_big_msc(prs):
+    s = new_slide(prs, "BIG on LE HDT: message sequence (Broadcaster and Synchronized Receiver)")
+    lanes = {"CH": 0.95, "CC": 4.3, "AIR": 6.67, "PC": 9.05, "PH": 12.4}
+    names = {"CH": "Broadcaster Host", "CC": "Broadcaster Ctlr", "AIR": "(air)",
+             "PC": "Receiver Ctlr", "PH": "Receiver Host"}
+    top, bottom = 1.0, 6.6
+    for k, x in lanes.items():
+        if k == "AIR":
+            text(s, x - 0.6, top, 1.2, 0.35, names[k], size=12, color=DGREY,
+                 align=PP_ALIGN.CENTER)
+            line(s, x, top + 0.4, x, bottom, color=RGBColor(0xAA, 0xAA, 0xAA),
+                 width=0.75, tail=False, dash=MSO_LINE_DASH_STYLE.DASH)
+            continue
+        box(s, x - 0.85, top, 1.7, 0.4, names[k], fill=LBLUE, size=12, bold=True)
+        line(s, x, top + 0.4, x, bottom, color=DGREY, width=1, tail=False)
+    y = [1.55]
+
+    def arrow(a, b, label, both=False, lines_=1, size=12):
+        x1, x2 = lanes[a], lanes[b]
+        lh = 0.24 * lines_
+        text(s, min(x1, x2) + 0.05, y[0], abs(x2 - x1) - 0.1, lh, label.split("\n"),
+             size=size, align=PP_ALIGN.CENTER)
+        line(s, x1, y[0] + lh + 0.02, x2, y[0] + lh + 0.02, head=both)
+
+    def step(dy):
+        y[0] += dy
+
+    def note(a, b, label, fill=GREY, h=0.3, size=12):
+        x1, x2 = lanes[a], lanes[b]
+        box(s, x1 - 0.1, y[0], x2 - x1 + 0.2, h, label, fill=fill, size=size,
+            line=DGREY)
+
+    note("CC", "PC", "Extended and periodic advertising (LE 1M / 2M), Receiver "
+         "synchronized to the PA train", size=11)
+    step(0.38)
+    arrow("CH", "CC", "HCI_LE_Create_BIG: PHY bit 4 HDT,\nEncryption = 0", lines_=2,
+          size=11)
+    box(s, lanes["CC"] + 0.15, y[0] + 0.02, 2.05, 0.46, "Random Seed HPA\n"
+        "HDT4 if PHY_4M, else HDT2", fill=GREEN, size=10, line=DGREY)
+    step(0.56)
+    arrow("CC", "CH", "HCI_LE_Create_BIG_Complete (PHY 0x05)", size=11)
+    step(0.34)
+    arrow("CC", "PC", "AUX_SYNC_IND + BIGInfo: PHY = 4 (HDT), SeedAccessAddress =\n"
+          "SHPA[39:24] | SHPA[15:0], Max_PDU <= 242", lines_=2, size=11)
+    step(0.56)
+    arrow("PC", "PH", "HCI_LE_BIGInfo_Advertising_Report (PHY 0x05)", size=11)
+    step(0.34)
+    arrow("PH", "PC", "HCI_LE_BIG_Create_Sync", size=11)
+    box(s, lanes["PC"] - 2.25, y[0] + 0.02, 2.1, 0.46, "SHPA from BIGInfo,\n"
+        "BIS HPA per BIS", fill=GREEN, size=10, line=DGREY)
+    step(0.56)
+    note("CC", "PC", "BIS PDUs, BIG Control PDUs: HDT PF0, AA = HPA[31:0], CSSN / "
+         "CSTF in Initial Portion", fill=GREEN, size=11)
+    step(0.38)
+    arrow("PC", "PH", "HCI_LE_BIG_Sync_Established", size=11)
+    step(0.34)
+    arrow("CH", "CC", "HCI ISO Data", size=11)
+    arrow("CC", "PC", "BIS data, HDT PF0 (one PDU per subevent)")
+    arrow("PC", "PH", "HCI ISO Data", size=11)
+
+    text(s, 0.4, 6.7, 12.5, 0.75, [
+        ("BIS HPA = SHPA ^ (BIS diversifier word << 8); channel identifier = "
+         "HPA[39:24] ^ HPA[15:0]. Encrypted BIGs on HDT are not supported.",
+         {"size": 12, "color": DGREY}),
+        ("bsim: bap_broadcast_source overlay-hdt.conf to bap_broadcast_sink "
+         "(broadcast_audio_hdt.sh). HDT2 and HDT4 Broadcasters do not interoperate.",
+         {"size": 12, "color": DGREY}),
+    ])
+
+
+def slide_big_packet(prs):
+    s = new_slide(prs, "BIS packet format on LE HDT as emulated (PF0, no Rx Portion)")
+    fields = [("Preamble\n2", 0.95, GREY), ("AA\n4", 1.15, GREY), ("S0\n1", 0.6, GREY),
+              ("LEN\n1", 0.7, GREY), ("Control Header\n8", 2.1, LBLUE),
+              ("Initial Portion\n1", 1.5, GREEN), ("Payload\n0..242", 2.2, WHITE),
+              ("CRC-32\n4", 1.0, GREEN), ("nRF CRC-24\n3", 1.3, GREY)]
+    x, y, h = 0.4, 1.1, 0.75
+    pos = {}
+    for label, w, fill in fields:
+        box(s, x, y, w, h, label, fill=fill, size=13)
+        pos[label.split("\n")[0]] = (x, w)
+        x += w
+    text(s, pos["AA"][0], y + h, pos["AA"][1], 0.3, "= HPA[31:0]", size=12,
+         color=DGREY, align=PP_ALIGN.CENTER)
+    ch_x, ch_w = pos["Control Header"]
+    text(s, 0.4, 2.3, 6, 0.35, "Control Header (as ACL / CIS)", size=14, bold=True,
+         color=NAVY)
+    bits = [("HPA-A\n16", 1.6), ("NESN\n3", 0.75), ("PFI\n1", 0.6), ("RI\n3", 0.6),
+            ("RFU\n1", 0.6), ("PDU Ctrl\n9", 1.0), ("HEC-C\n24", 1.75), ("pad\n7", 0.7)]
+    bx, by = 0.4, 2.7
+    for label, w in bits:
+        box(s, bx, by, w, 0.7, label, fill=LBLUE, size=12)
+        bx += w
+    line(s, ch_x, y + h, 0.4, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    line(s, ch_x + ch_w, y + h, bx, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    ip_x, ip_w = pos["Initial Portion"]
+    text(s, 8.6, 2.3, 4.4, 0.35, "Initial Portion (BIS)", size=14, bold=True,
+         color=NAVY)
+    ibits = [("XHP\n1", 0.8), ("CSSN\n3", 0.9), ("CSTF\n1", 0.8), ("LLID\n2", 0.85),
+             ("RFU\n1", 0.7)]
+    ix0 = ix = 8.6
+    for label, w in ibits:
+        box(s, ix, by, w, 0.7, label, fill=GREEN, size=12)
+        ix += w
+    line(s, ip_x, y + h, ix0, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+    line(s, ip_x + ip_w, y + h, ix, by, color=DGREY, width=0.75, tail=False,
+         dash=MSO_LINE_DASH_STYLE.DASH)
+
+    table(s, 0.4, 3.75, 7.4, [
+        ["Field", "BIS on HDT (emulated)"],
+        ["Access Address", "BIS HPA[31:0], HPA = SHPA ^ (diversifier << 8)"],
+        ["HPA-A (HEC-C check)", "HPA[39:24]"],
+        ["RI", "1 = HDT2 (LE 2M mode), 3 = HDT4 (Nordic 4M mode)"],
+        ["PFI", "0 (PF0); PF1 not used on BIS"],
+        ["NESN", "0 (no acknowledgment on BIS)"],
+        ["CRC init", "from SeedAccessAddress as on legacy BIS"],
+        ["BIG Control PDU", "same format, LLID control"],
+    ], [2.3, 5.1], size=12, row_h=0.34)
+    text(s, 8.1, 3.75, 4.9, 3.6, [
+        ("Payload length", {"bold": True, "color": NAVY}),
+        ("Max_PDU is limited to 242 (8-bit nRF LENGTH minus 13). BIGInfo with a "
+         "larger Max_PDU on HDT is ignored by the Receiver.", {"space": 4}),
+        ("Not emulated", {"bold": True, "color": RED, "space": 10}),
+        ("HDT preamble, training sequences, FEC, PSK / QAM waveform; encryption "
+         "(MIC) on HDT.", {"space": 4}),
+        ("Radio HAL", {"bold": True, "color": NAVY, "space": 10}),
+        ("radio_hdt_tx_pkt_set / radio_hdt_rx_pkt_parse build and parse this packet; "
+         "BIS, CIS and ACL LLL share them.", {"space": 4}),
+    ], size=13)
+
+
+def slide_big_timing(prs):
+    s = new_slide(prs, "BIG on LE HDT: timing and CPU scheduling")
+    text(s, 0.3, 0.92, 12.7, 0.3,
+         "One ISO interval, BIG with 2 BIS, interleaved, NSE = 2, BIG Control "
+         "subevent when needed, not to scale.", size=12, color=DGREY)
+    rows = {"Broadcaster TX": 1.75, "Receiver RX": 2.43, "LLL (ISR)": 3.05,
+            "ULL": 3.63}
+    for lab, yy in rows.items():
+        text(s, 0.2, yy, 1.6, 0.45, lab, size=12, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    x0, w, g = 2.25, 0.95, 0.35
+    ly, uy, ch = rows["LLL (ISR)"], rows["ULL"], 0.45
+    box(s, 1.75, ly, x0 - 1.75, ch, "BIG\nprep", fill=GREY, size=10)
+    box(s, 1.75, uy, x0 - 1.75, ch, "ISO-AL\ntx", fill=LBLUE, size=10)
+    labs = ["BIS1 SE1", "BIS2 SE1", "BIS1 SE2", "BIS2 SE2", "Ctrl"]
+    for i, lab in enumerate(labs):
+        x = x0 + i * (w + g)
+        fill = LBLUE if lab.startswith("BIS1") else GREEN if lab.startswith("BIS2") \
+            else ORANGE
+        text(s, x - 0.1, 1.42, w + 0.2, 0.28, lab, size=11, bold=True, color=NAVY,
+             align=PP_ALIGN.CENTER)
+        box(s, x, 1.75, w, 0.4, "PF0", fill=fill, size=10)
+        box(s, x, 2.43, w, 0.4, "PF0", fill=fill, size=10, dash=True, line=DGREY)
+        box(s, x + w, ly, g, ch, "ISR", fill=ORANGE, size=9)
+    xe = x0 + len(labs) * (w + g)
+    box(s, xe, uy, 12.0 - xe, ch, "ISO-AL / datapath, PA / ACL events", fill=LBLUE,
+        size=10)
+    nx = 12.0
+    box(s, nx - 0.4, ly, 0.4, ch, "prep", fill=GREY, size=10)
+    box(s, nx, 1.75, w, 0.4, "PF0", fill=LBLUE, size=10)
+    ay = 4.3
+    line(s, 1.75, ay, 13.0, ay, color=DGREY, width=1)
+    for tx, lab in ((x0, "BIG anchor"), (nx, "next BIG anchor")):
+        line(s, tx, 1.7, tx, ay + 0.08, color=NAVY, width=1, tail=False,
+             dash=MSO_LINE_DASH_STYLE.DASH)
+        text(s, tx - 0.9, ay + 0.08, 1.8, 0.26, lab, size=10, color=DGREY,
+             align=PP_ALIGN.CENTER)
+    line(s, x0, ay + 0.48, nx, ay + 0.48, color=NAVY, width=1, head=True)
+    text(s, x0 + 3.0, ay + 0.5, 4.0, 0.26, "ISO_Interval", size=11, bold=True,
+         color=NAVY, align=PP_ALIGN.CENTER)
+    text(s, 0.3, 5.15, 6.4, 2.3, [
+        ("Per subevent", {"bold": True, "color": NAVY}),
+        ("Broadcaster: one HDT PF0 packet per subevent, no T_IFS response; Sub_Interval "
+         "and BIS_Spacing from the HDT packet air time (HDT2: 4 us per octet).",
+         {"space": 3}),
+        ("Receiver: radio Rx on the BIS HPA; RX ISR checks HPA-A, HEC-C, CRC-32, then "
+         "copies the payload into the ISO Rx PDU (or BIG Control buffer).",
+         {"space": 2}),
+    ], size=12)
+    text(s, 6.85, 5.15, 6.2, 2.3, [
+        ("CPU", {"bold": True, "color": NAVY}),
+        ("Broadcaster ISR: build the next subevent packet (Control Header, HEC-C, "
+         "CRC-32) within the subevent gap, not within T_IFS.", {"space": 3}),
+        ("Receiver ISR: parse and CRC-32 before the next subevent Rx; gap >= "
+         "T_MSS (150 us) as on legacy BIS.", {"space": 2}),
+        ("ULL: ISO-AL fragmentation / recombination and HCI between BIG events, "
+         "same as legacy PHYs.", {"space": 2, "color": DGREY}),
+    ], size=12)
+
+
+def slide_hal(prs):
+    s = new_slide(prs, "LE HDT packet coding behind the radio HAL")
+    box(s, 0.5, 1.15, 5.8, 0.45, "Link Layer (PHY agnostic)", fill=GREEN, size=15,
+        bold=True)
+    text(s, 0.6, 1.7, 5.7, 3.0, [
+        ("lll_conn.c, lll_central_iso.c, lll_peripheral_iso.c, lll_adv_iso.c, "
+         "lll_sync_iso.c", {}),
+        ("lll_hdt.c: SN / NESN, acks, payload windows, PF1 unit selection", {"space": 4}),
+        ("Pass struct radio_hdt_hdr + payload pointers; read struct radio_hdt_pl, "
+         "radio_hdt_rx_result", {"space": 4}),
+    ], size=13)
+    box(s, 6.95, 1.15, 5.9, 0.45, "Radio HAL (hal/radio_hdt.h)", fill=LBLUE, size=15,
+        bold=True)
+    text(s, 7.05, 1.7, 5.8, 3.0, [
+        ("radio_hdt_pkt_configure(pdu_type, phy), radio_hdt_ri_get(phy)", {}),
+        ("radio_hdt_tx_pkt_set(hpa, crc_init, hdr, payloads)", {"space": 4}),
+        ("radio_hdt_rx_pkt_set(), radio_hdt_rx_pkt_parse(), "
+         "radio_hdt_rx_payload_copy()", {"space": 4}),
+        ("nRF: radio_hdt.c builds Control Header, Header / Payload Zone, HEC-C, "
+         "HEC-P, CRC-32 in software on the 2M / 4M GFSK radio", {"space": 4}),
+    ], size=13)
+    line(s, 6.3, 2.4, 6.95, 2.4, head=True)
+    box(s, 0.5, 4.4, 12.35, 0.45, "Still PHY specific in the Link Layer (next step)",
+        fill=ORANGE, size=15, bold=True)
+    text(s, 0.6, 4.95, 12.2, 2.4, [
+        ("PHY_GFSK, PHY_HDT_RADIO, PHY_LL, PDU_HDT_EMU_* in pdu.h, used for air time "
+         "(PDU_*_US) and radio mode", {}),
+        ("4M emulation state: lll_conn hdt.emu_4m, CIS hdt.tx_4m / rx_4m from RI > 1, "
+         "BIG PHY_4M flag", {"space": 4}),
+        ("To complete: HAL maps RI to the radio mode and returns packet air time, so "
+         "an LE HDT modem can replace the emulation without Link Layer changes.",
+         {"space": 4, "color": DGREY}),
+    ], size=13)
+
+
 def slide_status(prs):
     s = new_slide(prs, "Status and remaining milestones")
     done = [
@@ -1036,15 +1266,18 @@ def slide_status(prs):
         "M9d ACL PF1, payload windows 2..4 (feature bit 82)",
         "M9e CIS PF1, payload windows 2..4 in LL_CIS_REQ [v2]",
         "All bsim targets: nRF52, nRF5340 app/net, nRF54L15 (no S1)",
+        "BIG Broadcaster / Receiver on HDT2 / HDT4, bap_broadcast samples",
+        "HDT packet coding moved to the radio HAL (radio_hdt.c)",
     ]
     tests = ["throughput_hdt, throughput_hdt_pf1",
-             "cis.hdt, cis.hdt_pf1, cis.hdt_pf1_mixed_sdu"]
+             "cis.hdt, cis.hdt_pf1, cis.hdt_pf1_mixed_sdu",
+             "bap_broadcast_sink: broadcast_audio_hdt.sh"]
     nxt = [
         "M7  nrf54l15dk build, tIFS CPU measurement",
         "M9c Link Quality Feedback, LL_HDT_LQF_REPORTING_IND (bit 83)",
         "M10 Encryption Key Schedule, encrypted ACL / CIS on HDT",
-        "M11 BIS / Sync on HDT, HDT test mode, CIG Parameters [v2], "
-        "CIS Established [v3]",
+        "M11 HDT test mode, CIG Parameters [v2], CIS Established [v3]",
+        "HAL: radio mode and air time from RI (remove PHY_GFSK from LL)",
     ]
     box(s, 0.5, 1.2, 6.0, 0.5, "Done (bsim)", fill=GREEN, size=18, bold=True)
     box(s, 6.85, 1.2, 6.0, 0.5, "Remaining", fill=ORANGE, size=18, bold=True)
@@ -1073,6 +1306,10 @@ def main():
     slide_pf1_extra_payloads(prs)
     slide_pf1_acl_msc(prs)
     slide_pf1_cig_msc(prs)
+    slide_big_msc(prs)
+    slide_big_packet(prs)
+    slide_big_timing(prs)
+    slide_hal(prs)
     slide_status(prs)
     prs.save(out)
     print(out)
