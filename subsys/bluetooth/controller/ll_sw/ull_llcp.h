@@ -84,6 +84,26 @@ uint8_t ull_cp_version_exchange(struct ll_conn *conn);
  */
 uint8_t ull_cp_feature_exchange(struct ll_conn *conn, uint8_t host_initiated);
 
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+/**
+ * @brief Initiate a Feature Page Exchange Procedure.
+ */
+uint8_t ull_cp_feature_page_exchange(struct ll_conn *conn, uint8_t page);
+
+/**
+ * @brief Initiate Feature Exchange, if needed, and Feature Page Exchange for
+ *        HCI LE Read All Remote Features.
+ */
+uint8_t ull_cp_feature_all_exchange(struct ll_conn *conn);
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/**
+ * @brief Initiate an HDT Configuration Exchange Procedure.
+ */
+uint8_t ull_cp_hdt_config(struct ll_conn *conn);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_MIN_USED_CHAN)
 /**
  * @brief Initiate a Minimum used channels Procedure.
@@ -129,6 +149,21 @@ uint8_t ull_cp_conn_update(struct ll_conn *conn, uint16_t interval_min, uint16_t
 			   uint16_t latency, uint16_t timeout, uint16_t *offsets);
 
 /**
+ * @brief Initiate a Connection Subrate Update (Central) or Connection Subrate Request
+ *        (Peripheral) procedure.
+ */
+uint8_t ull_cp_subrate_req(struct ll_conn *conn, uint16_t subrate_min, uint16_t subrate_max,
+			   uint16_t max_latency, uint16_t continuation_number, uint16_t timeout);
+
+/**
+ * @brief Initiate a Connection Rate Update (Central) or Connection Rate Request
+ *        (Peripheral) procedure, intervals in 125 us units.
+ */
+uint8_t ull_cp_conn_rate_req(struct ll_conn *conn, uint16_t interval_min, uint16_t interval_max,
+			     uint16_t subrate_min, uint16_t subrate_max, uint16_t max_latency,
+			     uint16_t continuation_number, uint16_t timeout);
+
+/**
  * @brief Accept the remote device’s request to change connection parameters.
  */
 void ull_cp_conn_param_req_reply(struct ll_conn *conn);
@@ -142,6 +177,11 @@ void ull_cp_conn_param_req_neg_reply(struct ll_conn *conn, uint8_t error_code);
  * @brief Check if a remote data length update is in the works.
  */
 uint8_t ull_cp_remote_dle_pending(struct ll_conn *conn);
+
+/**
+ * @brief Check if a remote frame space update is pending
+ */
+bool ull_cp_remote_fsu_pending(struct ll_conn *conn);
 
 /**
  * @brief Check if a remote connection param reg is in the
@@ -252,6 +292,12 @@ bool ull_lp_cc_is_enqueued(struct ll_conn *conn, const struct ll_conn_iso_stream
 uint8_t ull_cp_chan_map_update(struct ll_conn *conn, const uint8_t chm[5]);
 
 /**
+ * @brief Initiate a Frame Space Update Procedure
+ */
+uint8_t ull_cp_fsu(struct ll_conn *conn, uint16_t fsu_min, uint16_t fsu_max, uint8_t phys,
+		   uint16_t spacing_type);
+
+/**
  * @brief Check if Channel Map Update Procedure is pending
  */
 const uint8_t *ull_cp_chan_map_update_pending(struct ll_conn *conn);
@@ -262,6 +308,12 @@ const uint8_t *ull_cp_chan_map_update_pending(struct ll_conn *conn);
  */
 uint8_t ull_cp_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
 				  uint16_t max_tx_time);
+
+/**
+ * @brief Initiate a Data Length Update Procedure for the LE HDT PHY data length set.
+ */
+uint8_t ull_cp_hdt_data_length_update(struct ll_conn *conn, uint16_t max_tx_octets,
+				      uint16_t max_tx_time);
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 /**
  * @brief Initiate a CTE Request Procedure.

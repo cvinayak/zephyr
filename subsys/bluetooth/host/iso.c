@@ -1089,7 +1089,8 @@ int bt_iso_chan_send_ts(struct bt_iso_chan *chan, struct net_buf *buf, uint16_t 
 static bool valid_chan_io_qos(const struct bt_iso_chan_io_qos *io_qos, bool is_tx,
 			      bool is_broadcast, bool advanced)
 {
-	if (!IN_RANGE(io_qos->phy, BT_GAP_LE_PHY_1M, BT_GAP_LE_PHY_CODED)) {
+	if (!IN_RANGE(io_qos->phy, BT_GAP_LE_PHY_1M, BT_GAP_LE_PHY_CODED) &&
+	    (io_qos->phy != BT_GAP_LE_PHY_HDT)) {
 		LOG_DBG("Invalid PHY %u", io_qos->phy);
 
 		return false;
@@ -1809,6 +1810,16 @@ static int hci_le_remove_cig(uint8_t cig_id)
 	return bt_hci_cmd_send_sync(BT_HCI_OP_LE_REMOVE_CIG, net_buf_take_plain(&buf), NULL);
 }
 
+/* HCI CIG parameter PHY bit for a GAP PHY, the LE HDT PHY has a different bit */
+static uint8_t cig_phy_to_hci(uint8_t gap_phy)
+{
+	if (gap_phy == BT_GAP_LE_PHY_HDT) {
+		return BT_HCI_ISO_PHY_HDT;
+	}
+
+	return gap_phy;
+}
+
 static struct net_buf *hci_le_set_cig_params(const struct bt_iso_cig *cig,
 					     const struct bt_iso_cig_param *param)
 {
@@ -1865,10 +1876,10 @@ static struct net_buf *hci_le_set_cig_params(const struct bt_iso_cig *cig,
 			/* Use RX PHY if TX is not set (disabled)
 			 * to avoid setting invalid values
 			 */
-			cis_param->c_phy = qos->rx->phy;
+			cis_param->c_phy = cig_phy_to_hci(qos->rx->phy);
 		} else {
 			cis_param->c_sdu = sys_cpu_to_le16(qos->tx->sdu);
-			cis_param->c_phy = qos->tx->phy;
+			cis_param->c_phy = cig_phy_to_hci(qos->tx->phy);
 			cis_param->c_rtn = qos->tx->rtn;
 		}
 
@@ -1876,10 +1887,10 @@ static struct net_buf *hci_le_set_cig_params(const struct bt_iso_cig *cig,
 			/* Use TX PHY if RX is not set (disabled)
 			 * to avoid setting invalid values
 			 */
-			cis_param->p_phy = qos->tx->phy;
+			cis_param->p_phy = cig_phy_to_hci(qos->tx->phy);
 		} else {
 			cis_param->p_sdu = sys_cpu_to_le16(qos->rx->sdu);
-			cis_param->p_phy = qos->rx->phy;
+			cis_param->p_phy = cig_phy_to_hci(qos->rx->phy);
 			cis_param->p_rtn = qos->rx->rtn;
 		}
 
@@ -1955,11 +1966,11 @@ static struct net_buf *hci_le_set_cig_test_params(const struct bt_iso_cig *cig,
 			/* Use RX PHY if TX is not set (disabled)
 			 * to avoid setting invalid values
 			 */
-			cis_param->c_phy = qos->rx->phy;
+			cis_param->c_phy = cig_phy_to_hci(qos->rx->phy);
 		} else {
 			cis_param->c_sdu = sys_cpu_to_le16(qos->tx->sdu);
 			cis_param->c_pdu = sys_cpu_to_le16(qos->tx->max_pdu);
-			cis_param->c_phy = qos->tx->phy;
+			cis_param->c_phy = cig_phy_to_hci(qos->tx->phy);
 			cis_param->c_bn = qos->tx->burst_number;
 		}
 
@@ -1967,11 +1978,11 @@ static struct net_buf *hci_le_set_cig_test_params(const struct bt_iso_cig *cig,
 			/* Use TX PHY if RX is not set (disabled)
 			 * to avoid setting invalid values
 			 */
-			cis_param->p_phy = qos->tx->phy;
+			cis_param->p_phy = cig_phy_to_hci(qos->tx->phy);
 		} else {
 			cis_param->p_sdu = sys_cpu_to_le16(qos->rx->sdu);
 			cis_param->p_pdu = sys_cpu_to_le16(qos->rx->max_pdu);
-			cis_param->p_phy = qos->rx->phy;
+			cis_param->p_phy = cig_phy_to_hci(qos->rx->phy);
 			cis_param->p_bn = qos->rx->burst_number;
 		}
 
@@ -2726,6 +2737,16 @@ int bt_iso_big_register_cb(struct bt_iso_big_cb *cb)
 }
 
 #if defined(CONFIG_BT_ISO_BROADCASTER)
+/* HCI BIG parameter PHY bit for a GAP PHY, the LE HDT PHY has a different bit */
+static uint8_t big_phy_to_hci(uint8_t gap_phy)
+{
+	if (gap_phy == BT_GAP_LE_PHY_HDT) {
+		return BT_HCI_ISO_PHY_HDT;
+	}
+
+	return gap_phy;
+}
+
 static int hci_le_create_big(struct bt_le_ext_adv *padv, struct bt_iso_big *big,
 			     struct bt_iso_big_create_param *param)
 {
@@ -2756,7 +2777,7 @@ static int hci_le_create_big(struct bt_le_ext_adv *padv, struct bt_iso_big *big,
 	req->max_sdu = sys_cpu_to_le16(qos->sdu);
 	req->max_latency = sys_cpu_to_le16(param->latency);
 	req->rtn = qos->rtn;
-	req->phy = qos->phy;
+	req->phy = big_phy_to_hci(qos->phy);
 	req->packing = param->packing;
 	req->framing = param->framing;
 	req->encryption = param->encryption;
@@ -2817,7 +2838,7 @@ static int hci_le_create_big_test(const struct bt_le_ext_adv *padv, struct bt_is
 	req->nse = qos->num_subevents;
 	req->max_sdu = sys_cpu_to_le16(qos->tx->sdu);
 	req->max_pdu = sys_cpu_to_le16(qos->tx->max_pdu);
-	req->phy = qos->tx->phy;
+	req->phy = big_phy_to_hci(qos->tx->phy);
 	req->packing = param->packing;
 	req->framing = param->framing;
 	req->bn = qos->tx->burst_number;

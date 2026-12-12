@@ -68,6 +68,20 @@ static inline bool feature_dle(struct ll_conn *conn)
 #endif
 }
 
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+static inline bool feature_fsu(struct ll_conn *conn)
+{
+	return conn->llcp.fex.fsu_unsupported == 0U;
+}
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+static inline bool feature_sci(struct ll_conn *conn)
+{
+	return conn->llcp.fex.sci_unsupported == 0U;
+}
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+
 static inline bool feature_privacy(struct ll_conn *conn)
 {
 #if defined(CONFIG_BT_CTLR_PRIVACY)
@@ -179,6 +193,29 @@ static inline bool feature_peer_iso_peripheral(struct ll_conn *conn)
 	return (conn->llcp.fex.features_peer & BIT64(BT_LE_FEAT_BIT_CIS_PERIPHERAL)) != 0;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * The peer supports the LE HDT PHY when feature page 1 of the peer is known
+ * and has the LE High Data Throughput feature bit set.
+ */
+static inline bool feature_peer_hdt(struct ll_conn *conn)
+{
+	return (conn->llcp.fpe.valid != 0U) &&
+	       ((conn->llcp.fpe.features_peer & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT)) != 0U);
+}
+
+/*
+ * The peer supports LE HDT packet format 1 when feature page 1 of the peer is
+ * known and has the HDT Packet Format 1 feature bit set.
+ */
+static inline bool feature_peer_hdt_pf1(struct ll_conn *conn)
+{
+	return (conn->llcp.fpe.valid != 0U) &&
+	       ((conn->llcp.fpe.features_peer &
+		 LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) != 0U);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static inline bool feature_iso_peripheral(struct ll_conn *conn)
 {
 	return LL_FEAT_BIT_CIS_PERIPHERAL != 0;
@@ -187,6 +224,17 @@ static inline bool feature_iso_peripheral(struct ll_conn *conn)
 static inline bool feature_peer_periodic_sync_recv(struct ll_conn *conn)
 {
 	return (conn->llcp.fex.features_peer & BIT64(BT_LE_FEAT_BIT_PAST_RECV)) != 0;
+}
+
+static inline bool feature_subrate(struct ll_conn *conn)
+{
+	return (conn->llcp.fex.features_used & LL_FEAT_BIT_CONN_SUBRATING) != 0;
+}
+
+static inline bool feature_peer_subrate_host(struct ll_conn *conn)
+{
+	return (conn->llcp.fex.features_peer &
+		BIT64(BT_LE_FEAT_BIT_CONN_SUBRATING_HOST_SUPP)) != 0;
 }
 
 /*

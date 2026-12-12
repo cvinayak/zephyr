@@ -75,6 +75,51 @@ static struct pdu_adv *init_connect_rsp_pdu(struct pdu_adv *pdu_ci);
 static void isr_tx_connect_rsp(void *param);
 #endif /* CONFIG_BT_PERIPHERAL */
 
+/* Node rx of an accepted AUX_CONNECT_REQ, until isr_tx_connect_rsp() hands
+ * them over or releases them, or abort_cb() releases them on an abort.
+ */
+static struct node_rx_pdu *node_conn_rx;
+
+static int is_abort_cb(void *next, void *curr, lll_prepare_cb_t *resume_cb)
+{
+	/* The central is connected once it receives the AUX_CONNECT_RSP: let an
+	 * accepted AUX_CONNECT_REQ complete, the preempting prepare is cancelled.
+	 */
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && (node_conn_rx != NULL)) {
+		return 0;
+	}
+
+	return lll_is_abort_cb(next, curr, resume_cb);
+}
+
+static void abort_cb(struct lll_prepare_param *prepare_param, void *param)
+{
+	/* Aborts that do not ask is_abort_cb(), such as disabling the set, skip
+	 * isr_tx_connect_rsp(): release the node rx of an accepted AUX_CONNECT_REQ
+	 * instead of leaking them.
+	 */
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && (prepare_param == NULL) && (node_conn_rx != NULL)) {
+		struct node_rx_pdu *rx = node_conn_rx;
+
+		node_conn_rx = NULL;
+
+		rx->hdr.type = NODE_RX_TYPE_RELEASE;
+
+		if (IS_ENABLED(CONFIG_BT_CTLR_CHAN_SEL_2)) {
+			struct node_rx_pdu *rx_csa = rx->rx_ftr.extra;
+
+			ull_rx_put(rx->hdr.link, rx);
+
+			rx = rx_csa;
+			rx->hdr.type = NODE_RX_TYPE_RELEASE;
+		}
+
+		ull_rx_put_sched(rx->hdr.link, rx);
+	}
+
+	lll_abort_cb(prepare_param, param);
+}
+
 int lll_adv_aux_init(void)
 {
 	int err;
@@ -106,7 +151,7 @@ void lll_adv_aux_prepare(void *param)
 	err = lll_hfclock_on();
 	LL_ASSERT_ERR(err >= 0);
 
-	err = lll_prepare(lll_is_abort_cb, lll_abort_cb, prepare_cb, 0, param);
+	err = lll_prepare(is_abort_cb, abort_cb, prepare_cb, 0, param);
 	LL_ASSERT_ERR(!err || err == -EINPROGRESS);
 }
 
@@ -399,29 +444,15 @@ static int aux_ptr_get(struct pdu_adv *pdu, struct pdu_adv_aux_ptr **aux_ptr)
 	*/
 
 #if !defined(CONFIG_BT_TICKER_EXT_EXPIRE_INFO)
-static void isr_race(void *param)
-{
-	radio_status_reset();
-}
-
 static void isr_early_abort(void *param)
 {
 	struct event_done_extra *extra;
-	int err;
 
 	/* Generate auxiliary radio event done */
 	extra = ull_done_extra_type_set(EVENT_DONE_EXTRA_TYPE_ADV_AUX);
 	LL_ASSERT_ERR(extra);
 
-	radio_isr_set(isr_race, param);
-	if (!radio_is_idle()) {
-		radio_disable();
-	}
-
-	err = lll_hfclock_off();
-	LL_ASSERT_ERR(err >= 0);
-
-	lll_done(NULL);
+	lll_isr_early_abort(param);
 }
 #endif /* !CONFIG_BT_TICKER_EXT_EXPIRE_INFO */
 
@@ -452,6 +483,11 @@ static void isr_tx_chain(void *param)
 	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
 		lll_prof_latency_capture();
 	}
+
+	/* Call to ensure packet/event timer accumulates the elapsed time
+	 * under single timer use.
+	 */
+	(void)radio_is_tx_done();
 
 	/* Clear radio tx status and events */
 	lll_isr_tx_status_reset();
@@ -636,7 +672,7 @@ static void isr_tx_rx(void *param)
 	hcto = radio_tmr_tifs_base_get() + EVENT_IFS_US +
 	       (EVENT_CLOCK_JITTER_US << 1) + RANGE_DELAY_US +
 	       HAL_RADIO_TMR_START_DELAY_US;
-	hcto += radio_rx_chain_delay_get(lll->phy_s, PHY_FLAGS_S8);
+	hcto += radio_rx_address_delay_get(lll->phy_s, PHY_FLAGS_S8);
 	hcto += addr_us_get(lll->phy_s);
 	hcto -= radio_tx_chain_delay_get(lll->phy_s, PHY_FLAGS_S8);
 	radio_tmr_hcto_configure(hcto);
@@ -689,6 +725,15 @@ static void isr_rx(void *param)
 
 	/* Read radio status and events */
 	trx_done = radio_is_done();
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR) && !trx_done) {
+		/* ISR latency is measured from the on-air packet END
+		 * timestamp, no END captured when the ISR is due to Rx timeout
+		 * or explicit radio disable, hence do not measure latency.
+		 */
+		lll_prof_latency_invalidate();
+	}
+
 	if (trx_done) {
 		crc_ok = radio_crc_is_valid();
 		phy_flags_rx = radio_phy_flags_rx_get();
@@ -804,10 +849,11 @@ static inline int isr_rx_pdu(struct lll_adv_aux *lll_aux, uint8_t phy_flags_rx,
 							 lll->phy_flags,
 							 lll->phy_s,
 							 lll->phy_flags);
-#if defined(HAL_RADIO_GPIO_HAVE_PA_PIN)
-			radio_tmr_end_capture();
-#endif /* HAL_RADIO_GPIO_HAVE_PA_PIN */
 
+			if (IS_ENABLED(HAL_RADIO_GPIO_HAVE_PA_PIN) ||
+			    IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
+				radio_tmr_end_capture();
+			}
 #endif /* CONFIG_BT_CTLR_ADV_AUX_PDU_BACK2BACK */
 
 		} else {
@@ -943,6 +989,8 @@ static inline int isr_rx_pdu(struct lll_adv_aux *lll_aux, uint8_t phy_flags_rx,
 			ftr->extra = ull_pdu_rx_alloc();
 		}
 
+		node_conn_rx = rx;
+
 		return 0;
 #endif /* CONFIG_BT_PERIPHERAL */
 	}
@@ -1004,6 +1052,8 @@ static void isr_tx_connect_rsp(void *param)
 	rx = param;
 	ftr = &(rx->rx_ftr);
 	lll = ftr->param;
+
+	node_conn_rx = NULL;
 
 	is_done = radio_is_done();
 

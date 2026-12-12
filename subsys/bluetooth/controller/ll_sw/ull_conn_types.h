@@ -100,7 +100,50 @@ struct llcp_struct {
 		 * may be limited to features that are common.
 		 */
 		uint64_t features_used;
+
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+		/* Frame Space Update is feature bit 65, beyond the 64-bit feature set exchanged
+		 * by the Feature Exchange procedure. Set when the peer responds LL_UNKNOWN_RSP to
+		 * LL_FRAME_SPACE_REQ.
+		 */
+		uint8_t fsu_unsupported:1;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+		/* Shorter Connection Intervals is feature bit 72, beyond the 64-bit feature set
+		 * exchanged by the Feature Exchange procedure. Set when the peer responds
+		 * LL_UNKNOWN_RSP to LL_CONNECTION_RATE_REQ or LL_CONNECTION_RATE_IND.
+		 */
+		uint8_t sci_unsupported:1;
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 	} fex;
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	/* Feature Page Exchange, feature page 1 of the peer */
+	struct {
+		/* Peer feature page 1 bits 64 to 127, bits 128 to 255 are not used */
+		uint64_t features_peer;
+		/* Peer feature page 1 is known */
+		uint8_t valid:1;
+		/* HCI LE Read All Remote Features is pending */
+		uint8_t host_pending:1;
+		/* Highest feature page of the peer with at least one bit set */
+		uint8_t max_page;
+	} fpe;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* HDT Configuration Exchange, receive capabilities of the peer */
+	struct {
+		uint16_t acl_rx_rates;
+		uint16_t max_acl_rx_octets;
+		uint8_t window_sizes;
+		/* HDT Configuration Exchange is complete */
+		uint8_t valid:1;
+		/* LE HDT PHY Data Length Update procedure is queued */
+		uint8_t dle_queued:1;
+	} hdt_cfg;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	/* Minimum used channels procedure state */
 	struct {
@@ -181,6 +224,11 @@ struct ll_conn {
 			uint8_t  latency_cancel:1;
 			uint8_t  sca:3;
 			uint8_t  drift_skip;
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+			uint8_t  ww_comp;
+			uint32_t ww_comp_us;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+			uint16_t latency_bust;
 			uint32_t force;
 			uint32_t ticks_to_offset;
 		} periph;
@@ -244,9 +292,18 @@ struct ll_conn {
 	uint32_t connect_accept_to;
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	uint8_t phy_pref_tx:3;
-	uint8_t phy_pref_rx:3;
+	uint8_t phy_pref_tx:5;
+	uint8_t phy_pref_rx:5;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE HDT PHY preferences of the Host (PHY_Options bits 2 to 9) */
+	struct {
+		uint8_t rates:5;
+		uint8_t mic_64:1;
+		uint8_t pkt_fmt:2;
+	} hdt_pref;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	uint16_t default_tx_octets;
@@ -271,6 +328,29 @@ struct ll_conn {
 	/* Detect empty L2CAP start frame */
 	uint8_t  start_empty:1;
 #endif /* CONFIG_BT_CTLR_LLID_DATA_START_EMPTY */
+
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	struct {
+		/* Active subrate parameters (Core Spec Vol 6, Part B, 4.5.1) */
+		uint16_t factor;               /* connSubrateFactor */
+		uint16_t base_event;           /* connSubrateBaseEvent */
+		uint16_t continuation_number;  /* connContinuationNumber */
+		uint16_t peripheral_latency;   /* connPeripheralLatency, subrated events */
+		/* Continuation events still to be honoured after a non-empty
+		 * PDU (the connContinuationNumber countdown). Working state for
+		 * the LLL event scheduler, not negotiated.
+		 */
+		uint16_t cont_num_left;
+		/* Host-provided acceptable parameters for peripheral-initiated
+		 * requests, used by a Central to negotiate (5.1.20).
+		 */
+		uint16_t acc_factor_min;
+		uint16_t acc_factor_max;
+		uint16_t acc_max_latency;
+		uint16_t acc_continuation_number;
+		uint16_t acc_supervision_timeout;
+	} subrate;
+#endif /* CONFIG_BT_CTLR_SUBRATING */
 }; /* struct ll_conn */
 
 struct node_rx_cc {
@@ -310,7 +390,33 @@ struct node_rx_sca {
 	uint8_t sca;
 };
 
+struct node_rx_feat_all {
+	uint8_t status;
+	uint8_t max_page;
+	/* Peer feature page 0, features used on the connection */
+	uint8_t features_page0[8];
+	/* Peer feature page 1, bits 64 to 127 */
+	uint8_t features_page1[8];
+};
+
 struct node_rx_path_loss {
 	uint8_t current_path_loss;
 	uint8_t zone_entered;
+};
+
+struct node_rx_conn_rate_change {
+	uint8_t  status;
+	uint16_t interval;
+	uint16_t subrate_factor;
+	uint16_t peripheral_latency;
+	uint16_t continuation_number;
+	uint16_t supervision_timeout;
+};
+
+struct node_rx_subrate_change {
+	uint8_t  status;
+	uint16_t subrate_factor;
+	uint16_t peripheral_latency;
+	uint16_t continuation_number;
+	uint16_t supervision_timeout;
 };

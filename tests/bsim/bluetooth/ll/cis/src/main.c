@@ -68,6 +68,12 @@ static bt_addr_le_t peer_addr;
 #define CONN_TIMEOUT                                                                               \
 	MAX(BT_GAP_US_TO_CONN_TIMEOUT(CONN_INTERVAL_MAX_US * 6U), BT_GAP_MS_TO_CONN_TIMEOUT(100U))
 
+#if defined(CONFIG_TEST_USE_PHY_HDT)
+#define TEST_ISO_PHY BT_GAP_LE_PHY_HDT
+#else /* !CONFIG_TEST_USE_PHY_HDT */
+#define TEST_ISO_PHY BT_GAP_LE_PHY_2M
+#endif /* !CONFIG_TEST_USE_PHY_HDT */
+
 #define ADV_INTERVAL_MIN BT_GAP_MS_TO_ADV_INTERVAL(20)
 #define ADV_INTERVAL_MAX BT_GAP_MS_TO_ADV_INTERVAL(20)
 
@@ -93,9 +99,42 @@ static bt_addr_le_t peer_addr;
 #define NAME_LEN 30
 
 #define BUF_ALLOC_TIMEOUT   (50) /* milliseconds */
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+/* 2 SDUs per ISO interval, transmitted as 2 payloads in a packet format 1
+ * packet, each payload a lot shorter than the Max_PDU.
+ */
+#define HDT_PF1_SDU_INTERVAL_US (ISO_INTERVAL_US / 2U)
+#define HDT_PF1_ISO_INTERVAL (ISO_INTERVAL_US / 1250U)
+#define HDT_PF1_BN          2U
+#define HDT_PF1_MAX_PDU     200U
+#define HDT_PF1_SDU_SHORT   60U
+#if defined(CONFIG_TEST_HDT_PF1_MIXED_SDU)
+/* Every fourth SDU is as long as the Max_PDU, does not fit in a packet format
+ * 1 packet with another payload, and the CIS event falls back to one payload
+ * per packet.
+ */
+#define SDU_SIZE            HDT_PF1_MAX_PDU
+#else /* !CONFIG_TEST_HDT_PF1_MIXED_SDU */
+#define SDU_SIZE            HDT_PF1_SDU_SHORT
+#endif /* !CONFIG_TEST_HDT_PF1_MIXED_SDU */
+#else /* !CONFIG_TEST_USE_HDT_PF1 */
 #define SDU_SIZE            120U
+#endif /* !CONFIG_TEST_USE_HDT_PF1 */
 NET_BUF_POOL_FIXED_DEFINE(tx_pool, CONFIG_BT_ISO_TX_BUF_COUNT, BT_ISO_SDU_BUF_SIZE(SDU_SIZE),
 			  CONFIG_BT_CONN_TX_USER_DATA_SIZE, NULL);
+
+static uint16_t sdu_len_get(uint16_t seq_num)
+{
+#if defined(CONFIG_TEST_HDT_PF1_MIXED_SDU)
+	if ((seq_num & 0x3U) != 0x3U) {
+		return HDT_PF1_SDU_SHORT;
+	}
+#endif /* CONFIG_TEST_HDT_PF1_MIXED_SDU */
+
+	ARG_UNUSED(seq_num);
+
+	return SDU_SIZE;
+}
 
 static bool data_cb(struct bt_data *data, void *user_data)
 {
@@ -118,6 +157,7 @@ static const char *phy2str(uint8_t phy)
 	case BT_GAP_LE_PHY_1M: return "LE 1M";
 	case BT_GAP_LE_PHY_2M: return "LE 2M";
 	case BT_GAP_LE_PHY_CODED: return "LE Coded";
+	case BT_GAP_LE_PHY_HDT: return "LE HDT";
 	default: return "Unknown";
 	}
 }
@@ -256,6 +296,7 @@ static void iso_print_data(uint8_t *data, size_t data_len)
 	printk("\t %s\n", data_str);
 }
 
+static uint16_t offset_seq_num[CONFIG_BT_ISO_MAX_CHAN];
 static uint16_t expected_seq_num[CONFIG_BT_ISO_MAX_CHAN];
 
 static void iso_recv(struct bt_iso_chan *chan, const struct bt_iso_recv_info *info,
@@ -270,14 +311,24 @@ static void iso_recv(struct bt_iso_chan *chan, const struct bt_iso_recv_info *in
 	       chan, index, info->flags, info->seq_num, info->ts, buf->len);
 	iso_print_data(buf->data, buf->len);
 
-	seq_num = sys_get_le32(buf->data);
+	seq_num = (buf->len >= sizeof(uint32_t)) ?
+		  (uint16_t)sys_get_le32(buf->data) :
+		  (uint16_t)(info->seq_num - offset_seq_num[index]);
 	if (info->flags & BT_ISO_FLAGS_VALID) {
 		if (seq_num != expected_seq_num[index]) {
+			printk("%s: info seq_num %u incoming seq_num %u\n", __func__, info->seq_num,
+			       seq_num);
 			if (expected_seq_num[index]) {
 				FAIL("ISO data miss match, expected %u actual %u\n",
 				     expected_seq_num[index], seq_num);
 			}
 			expected_seq_num[index] = seq_num;
+			offset_seq_num[index] = info->seq_num - seq_num;
+		}
+
+		if (IS_ENABLED(CONFIG_TEST_USE_HDT_PF1) && (buf->len != sdu_len_get(seq_num))) {
+			FAIL("ISO data length mismatch, seq_num %u expected %u actual %u\n",
+			     seq_num, sdu_len_get(seq_num), buf->len);
 		}
 
 		expected_seq_num[index] += 1U;
@@ -287,10 +338,26 @@ static void iso_recv(struct bt_iso_chan *chan, const struct bt_iso_recv_info *in
 #elif defined(CONFIG_TEST_FT_CEN_SKIP_SUBEVENTS)
 		expected_seq_num[index] += ((CONFIG_TEST_FT_CEN_SKIP_EVENTS_COUNT - 1U) * 2U);
 #endif
+
+#if defined(CONFIG_TEST_FT_PER_SKIP_SUBEVENTS)
+	} else if ((info->seq_num - offset_seq_num[index]) >=
+		   (expected_seq_num[index] - ((CONFIG_TEST_FT_PER_SKIP_EVENTS_COUNT - 1U) * 2U)) &&
+		   (info->seq_num - offset_seq_num[index]) < expected_seq_num[index]) {
+		/* Accepted lost data due to skipped subevents */
+#endif
+
+#if defined(CONFIG_TEST_FT_CEN_SKIP_SUBEVENTS)
+	} else if ((info->seq_num - offset_seq_num[index]) >=
+		   (expected_seq_num[index] - ((CONFIG_TEST_FT_CEN_SKIP_EVENTS_COUNT - 1U) * 2U)) &&
+		   (info->seq_num - offset_seq_num[index]) < expected_seq_num[index]) {
+		/* Accepted lost data due to skipped subevents */
+#endif
+
 	} else if (expected_seq_num[index] &&
 		   expected_seq_num[index] < SEQ_NUM_MAX) {
 		FAIL("%s: Invalid ISO data after valid ISO data reception.\n"
-		     "Expected %u\n", __func__, expected_seq_num[index]);
+		     "Chan %u, Expected %u Actual %u info %u.\n", __func__, index,
+		     expected_seq_num[index], seq_num, info->seq_num);
 	}
 }
 
@@ -314,7 +381,25 @@ static void iso_connected(struct bt_iso_chan *chan)
 		return;
 	}
 
-	printk("ISO Channel %p connected\n", chan);
+	if (IS_ENABLED(CONFIG_TEST_CIS_MIXED_RTN) &&
+	    (iso_info.type == BT_ISO_CHAN_TYPE_CENTRAL)) {
+		uint8_t expected_nse = chan->qos->tx->rtn + 1U;
+		size_t index = chan - iso_chan;
+
+		if (iso_info.max_subevent != expected_nse) {
+			FAIL("CIS %zu: expected NSE %u, got %u\n", index,
+			     expected_nse, iso_info.max_subevent);
+			return;
+		}
+	}
+
+	printk("ISO Channel %p connected, PHY %s\n", chan,
+	       phy2str(iso_info.unicast.central.phy));
+
+	if (iso_info.unicast.central.phy != TEST_ISO_PHY) {
+		FAIL("Unexpected ISO PHY: 0x%02x\n", iso_info.unicast.central.phy);
+		return;
+	}
 
 	k_sem_give(&sem_iso_conn);
 
@@ -395,9 +480,12 @@ static void test_cis_central(void)
 
 	for (int i = 0; i < CONFIG_BT_ISO_MAX_CHAN; i++) {
 		iso_tx[i].sdu = SDU_SIZE;
-		iso_tx[i].phy = BT_GAP_LE_PHY_2M;
+		iso_tx[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_tx[i].rtn = 2U;
+		} else if (IS_ENABLED(CONFIG_TEST_CIS_MIXED_RTN)) {
+			iso_tx[i].rtn = IS_ENABLED(CONFIG_TEST_CIS_MIXED_RTN_REVERSE) ?
+					2U - (i % 3U) : i % 3U;
 		} else {
 			iso_tx[i].rtn = 0U;
 		}
@@ -410,7 +498,7 @@ static void test_cis_central(void)
 		}
 
 		iso_rx[i].sdu = CONFIG_BT_ISO_RX_MTU;
-		iso_rx[i].phy = BT_GAP_LE_PHY_2M;
+		iso_rx[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_rx[i].rtn = 2U;
 		} else {
@@ -423,6 +511,12 @@ static void test_cis_central(void)
 			iso_qos[i].rx = NULL;
 		}
 
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+		iso_tx[i].max_pdu = HDT_PF1_MAX_PDU;
+		iso_tx[i].burst_number = HDT_PF1_BN;
+		iso_qos[i].num_subevents = HDT_PF1_BN;
+#endif /* CONFIG_TEST_USE_HDT_PF1 */
+
 		iso_chan[i].ops = &iso_ops;
 		iso_chan[i].qos = &iso_qos[i];
 
@@ -432,7 +526,9 @@ static void test_cis_central(void)
 	cig_param.cis_channels = channels;
 	cig_param.num_cis = ARRAY_SIZE(channels);
 	cig_param.sca = BT_GAP_SCA_UNKNOWN;
-	cig_param.packing = 0U;
+	cig_param.packing = IS_ENABLED(CONFIG_TEST_CIS_PACKING_INTERLEAVED) ?
+			    BT_ISO_PACKING_INTERLEAVED :
+			    BT_ISO_PACKING_SEQUENTIAL;
 	cig_param.framing = 0U;
 	cig_param.c_to_p_interval = ISO_INTERVAL_US;
 	cig_param.p_to_c_interval = ISO_INTERVAL_US;
@@ -443,6 +539,14 @@ static void test_cis_central(void)
 		cig_param.c_to_p_latency = ISO_LATENCY_MS;
 		cig_param.p_to_c_latency = ISO_LATENCY_MS;
 	}
+
+#if defined(CONFIG_TEST_USE_HDT_PF1)
+	cig_param.c_to_p_interval = HDT_PF1_SDU_INTERVAL_US;
+	cig_param.p_to_c_interval = HDT_PF1_SDU_INTERVAL_US;
+	cig_param.c_to_p_ft = 1U;
+	cig_param.p_to_c_ft = 1U;
+	cig_param.iso_interval = HDT_PF1_ISO_INTERVAL;
+#endif /* CONFIG_TEST_USE_HDT_PF1 */
 
 	printk("Create CIG...");
 	err = bt_iso_cig_create(&cig_param, &cig);
@@ -460,7 +564,7 @@ static void test_cis_central(void)
 	}
 #endif
 
-#if !defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if !defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int i = 0; i < CONFIG_BT_MAX_CONN; i++) {
 #else
 		int i = 0;
@@ -522,7 +626,7 @@ static void test_cis_central(void)
 	     (conn_index < conn_count) && (chan < CONFIG_BT_ISO_MAX_CHAN);
 	     conn_index++, chan++) {
 
-#elif defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#elif defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int chan = 0, conn_index = 0;
 	     (chan < CONFIG_BT_ISO_MAX_CHAN); chan++) {
 #endif
@@ -566,7 +670,7 @@ static void test_cis_central(void)
 
 				net_buf_reserve(buf, BT_ISO_CHAN_SEND_RESERVE);
 				sys_put_le16(seq_num, iso_data);
-				net_buf_add_mem(buf, iso_data, sizeof(iso_data));
+				net_buf_add_mem(buf, iso_data, sdu_len_get(seq_num));
 
 				ret = k_sem_take(&sem_iso_data, K_MSEC(BUF_ALLOC_TIMEOUT));
 				if (ret) {
@@ -613,7 +717,7 @@ static void test_cis_central(void)
 
 	bt_conn_foreach(BT_CONN_TYPE_LE, disconnect, NULL);
 
-#if !defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if !defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int i = 0; i < CONFIG_BT_MAX_CONN; i++) {
 #endif
 
@@ -625,7 +729,7 @@ static void test_cis_central(void)
 		}
 		printk("Disconnected from peer device %d.\n", i);
 
-#if !defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if !defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	}
 #endif
 
@@ -689,7 +793,7 @@ static void test_cis_peripheral(void)
 
 	for (int i = 0; i < CONFIG_BT_ISO_MAX_CHAN; i++) {
 		iso_tx_p[i].sdu = SDU_SIZE;
-		iso_tx_p[i].phy = BT_GAP_LE_PHY_2M;
+		iso_tx_p[i].phy = TEST_ISO_PHY;
 		if (IS_ENABLED(CONFIG_TEST_FT_SKIP_SUBEVENTS)) {
 			iso_tx_p[i].rtn = 2U;
 		} else {
@@ -758,7 +862,7 @@ static void test_cis_peripheral(void)
 	}
 	printk("connected to peer central.\n");
 
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int chan = 0; chan < CONFIG_BT_ISO_MAX_CHAN; chan++) {
 #endif
 
@@ -770,7 +874,7 @@ static void test_cis_peripheral(void)
 		}
 		printk("connected to peer ISO channel.\n");
 
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	}
 #endif
 
@@ -791,7 +895,7 @@ static void test_cis_peripheral(void)
 
 				net_buf_reserve(buf, BT_ISO_CHAN_SEND_RESERVE);
 				sys_put_le16(seq_num, iso_data);
-				net_buf_add_mem(buf, iso_data, sizeof(iso_data));
+				net_buf_add_mem(buf, iso_data, sdu_len_get(seq_num));
 
 				ret = k_sem_take(&sem_iso_data, K_MSEC(BUF_ALLOC_TIMEOUT));
 				if (ret) {
@@ -814,7 +918,7 @@ static void test_cis_peripheral(void)
 		}
 	}
 
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int chan = 0; chan < CONFIG_BT_ISO_MAX_CHAN; chan++) {
 #endif
 
@@ -826,7 +930,7 @@ static void test_cis_peripheral(void)
 		}
 		printk("disconnected to peer ISO channel.\n");
 
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	}
 #endif
 
@@ -839,7 +943,7 @@ static void test_cis_peripheral(void)
 	printk("disconnected from peer device.\n");
 
 #if !defined(CONFIG_TEST_FT_SKIP_SUBEVENTS) || defined(CONFIG_TEST_FT_PER_SKIP_SUBEVENTS)
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	for (int chan = 0; chan < CONFIG_BT_ISO_MAX_CHAN; chan++) {
 #else
 		int  chan = 0;
@@ -849,7 +953,7 @@ static void test_cis_peripheral(void)
 			     SEQ_NUM_MAX);
 			return;
 		}
-#if defined(CONFIG_TEST_MULTIPLE_PERIPERAL_CIS)
+#if defined(CONFIG_TEST_MULTIPLE_PERIPHERAL_CIS)
 	}
 #endif
 #endif

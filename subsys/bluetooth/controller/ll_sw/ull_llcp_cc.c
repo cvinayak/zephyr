@@ -176,7 +176,7 @@ static void llcp_rp_cc_tx_rsp(struct ll_conn *conn, struct proc_ctx *ctx)
 	 * number of ISO intervals.
 	 */
 	if (delay_conn_events) {
-		uint32_t conn_interval_us = conn->lll.interval * CONN_INT_UNIT_US;
+		uint32_t conn_interval_us = lll_conn_interval_us(&conn->lll);
 		uint32_t iso_interval_us  = ctx->data.cis_create.iso_interval * ISO_INT_UNIT_US;
 		uint8_t  iso_intervals;
 		uint32_t offset_us;
@@ -297,6 +297,42 @@ static void rp_cc_state_idle(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 static uint8_t rp_cc_check_phy(struct ll_conn *conn, struct proc_ctx *ctx,
 					    struct pdu_data *pdu)
 {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	const bool c_hdt = (pdu->llctrl.cis_req.c_phy == PHY_HDT);
+	const bool p_hdt = (pdu->llctrl.cis_req.p_phy == PHY_HDT);
+
+	if (c_hdt || p_hdt) {
+		const struct pdu_data_llctrl_cis_req_v2 *req = &pdu->llctrl.cis_req_v2;
+		const uint16_t rates_c_to_p = sys_le16_to_cpu(req->rates_c_to_p);
+		const uint16_t rates_p_to_c = sys_le16_to_cpu(req->rates_p_to_c);
+		const uint16_t rates = ull_conn_hdt_rates_get(conn);
+		const uint8_t win_c_to_p = (req->pws_mic & PDU_CIS_REQ_PWS_C_TO_P_MASK) + 1U;
+		const uint8_t win_p_to_c = ((req->pws_mic >> PDU_CIS_REQ_PWS_P_TO_C_POS) &
+					    PDU_CIS_REQ_PWS_P_TO_C_MASK) + 1U;
+
+		/* Both directions on the LE HDT PHY, LL_CIS_REQ [v2] or above,
+		 * at least one rate in each direction with data and only the
+		 * rates allowed by the local Controller, Payload Window Sizes
+		 * supported by the local Controller, no MIC, and Max_PDU
+		 * within the emulated LE HDT PHY packet.
+		 */
+		if (!c_hdt || !p_hdt ||
+		    (sys_le16_to_cpu(req->v1.c_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
+		    (sys_le16_to_cpu(req->v1.p_max_pdu) > PDU_HDT_EMU_PAYLOAD_SIZE_MAX) ||
+		    (pdu->len < PDU_DATA_LLCTRL_LEN(cis_req_v2)) ||
+		    ((rates_c_to_p & ~rates) != 0U) || ((rates_p_to_c & ~rates) != 0U) ||
+		    ((req->v1.c_bn != 0U) && (rates_c_to_p == 0U)) ||
+		    ((req->v1.p_bn != 0U) && (rates_p_to_c == 0U)) ||
+		    ((req->pws_mic & PDU_CIS_REQ_MIC_LENGTH) != 0U) ||
+		    (win_c_to_p > ull_conn_hdt_cis_win_rx_get(conn)) ||
+		    (win_p_to_c > ull_conn_hdt_cis_win_tx_get(conn))) {
+			return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+		}
+
+		return BT_HCI_ERR_SUCCESS;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!phy_valid(pdu->llctrl.cis_req.c_phy) ||
 	    !phy_valid(pdu->llctrl.cis_req.p_phy)) {
 		/* zero, more than one or any rfu bit selected in either phy */
@@ -390,7 +426,7 @@ static uint8_t rp_cc_validate_req(struct ll_conn *conn, struct proc_ctx *ctx,
 	}
 
 	cis_offset_max = sys_get_le24(pdu->llctrl.cis_req.cis_offset_max);
-	if (!IN_RANGE(cis_offset_max, cis_offset_min, conn->lll.interval * CONN_INT_UNIT_US - 1)) {
+	if (!IN_RANGE(cis_offset_max, cis_offset_min, lll_conn_interval_us(&conn->lll) - 1)) {
 		return BT_HCI_ERR_INVALID_LL_PARAM;
 	}
 
@@ -480,7 +516,14 @@ static void rp_cc_state_wait_rx_cis_ind(struct ll_conn *conn, struct proc_ctx *c
 	switch (evt) {
 	case RP_CC_EVT_CIS_IND:
 		llcp_pdu_decode_cis_ind(ctx, pdu);
-		if (!ull_peripheral_iso_setup(&pdu->llctrl.cis_ind, ctx->data.cis_create.cig_id,
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		const uint8_t pca_h = ctx->data.cis_create.pca_h;
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+		const uint8_t pca_h = 0U;
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+		if (!ull_peripheral_iso_setup(&pdu->llctrl.cis_ind, pca_h,
+					      ctx->data.cis_create.cig_id,
 					      ctx->data.cis_create.cis_handle,
 					      &ctx->data.cis_create.conn_event_count)) {
 
@@ -584,7 +627,7 @@ static void rp_cc_state_wait_reply(struct ll_conn *conn, struct proc_ctx *ctx, u
 		break;
 	case RP_CC_EVT_RUN:
 		/* Update 'time' and check for timeout on the Reply */
-		ctx->data.cis_create.host_request_to += (conn->lll.interval * CONN_INT_UNIT_US);
+		ctx->data.cis_create.host_request_to += lll_conn_interval_us(&conn->lll);
 		if (ctx->data.cis_create.host_request_to < conn->connect_accept_to) {
 			break;
 		}
@@ -793,6 +836,47 @@ enum {
 	LP_CC_EVT_UNKNOWN,
 };
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* LE HDT PHY parameters that depend on the Feature Page and HDT Config
+ * exchanges queued before the CIS Create procedure, set when the LL_CIS_REQ is
+ * encoded.
+ */
+static void lp_cc_hdt_set(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	struct ll_conn_iso_stream *cis;
+
+	cis = ll_conn_iso_stream_get(ctx->data.cis_create.cis_handle);
+	if (cis->lll.tx.phy != PHY_HDT) {
+		return;
+	}
+
+	/* Rates received by both the peers, both directions use the highest
+	 * rate.
+	 */
+	ctx->data.cis_create.rates = ull_conn_hdt_rates_get(conn) &
+				     ull_conn_hdt_peer_rx_rates_get(conn);
+	cis->lll.hdt.ri = ull_conn_hdt_ri_get(ctx->data.cis_create.rates);
+	cis->lll.hdt.ri_rx = cis->lll.hdt.ri;
+
+	/* Packet format 1 with up to the payloads per packet both the peers
+	 * support in each direction.
+	 */
+	cis->lll.hdt.win_tx = 1U;
+	cis->lll.hdt.win_rx = 1U;
+	if (feature_peer_hdt_pf1(conn) && (conn->llcp.hdt_cfg.valid != 0U)) {
+		const uint8_t ws = conn->llcp.hdt_cfg.window_sizes;
+
+		cis->lll.hdt.win_tx = MIN(ull_conn_hdt_cis_win_tx_get(conn),
+					  PDU_HDT_CFG_CIS_RX_WIN_GET(ws) + 1U);
+		cis->lll.hdt.win_rx = MIN(ull_conn_hdt_cis_win_rx_get(conn),
+					  PDU_HDT_CFG_CIS_TX_WIN_GET(ws) + 1U);
+	}
+
+	ctx->data.cis_create.pws = (cis->lll.hdt.win_tx - 1U) |
+				   ((cis->lll.hdt.win_rx - 1U) << PDU_CIS_REQ_PWS_P_TO_C_POS);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void lp_cc_tx(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t opcode)
 {
 	struct node_tx *tx;
@@ -807,6 +891,9 @@ static void lp_cc_tx(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t opcode)
 	/* Encode LL Control PDU */
 	switch (opcode) {
 	case PDU_DATA_LLCTRL_TYPE_CIS_REQ:
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lp_cc_hdt_set(conn, ctx);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		llcp_pdu_encode_cis_req(ctx, pdu);
 		break;
 	case PDU_DATA_LLCTRL_TYPE_CIS_IND:
@@ -921,6 +1008,16 @@ static void lp_cc_initial_checks(struct ll_conn *conn, struct proc_ctx *ctx)
 		/* Peer doesn't support CIS Peripheral so report unsupported */
 		ctx->data.cis_create.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* The peer feature page 1 is known when CIS create on the LE HDT PHY
+	 * starts, the peer shall support the LE HDT PHY.
+	 */
+	if (((ctx->data.cis_create.c_phy == PHY_HDT) ||
+	     (ctx->data.cis_create.p_phy == PHY_HDT)) && !feature_peer_hdt(conn)) {
+		ctx->data.cis_create.error = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (ctx->data.cis_create.error != BT_HCI_ERR_SUCCESS) {
 		/* Error encountered while waiting in queue or for node, complete procedure */

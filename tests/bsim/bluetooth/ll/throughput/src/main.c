@@ -29,7 +29,26 @@
  * peripheral sample is referenced using a pointer and the pointer will be used
  * to setup the throughput measurement countdown.
  */
-#if defined(CONFIG_USE_NOTIFY) && !defined(CONFIG_USE_FULL_DUPLEX)
+#if defined(CONFIG_TEST_HDT_PACKET_FORMAT_1) && defined(CONFIG_SOC_COMPATIBLE_NRF54LX)
+/* The peripheral completes its count after the central's last one second
+ * measurement and before the central completes its count, so that neither
+ * measurement includes a duration with only one of the devices writing.
+ */
+#define COUNT_CENTRAL    20000U
+#define COUNT_PERIPHERAL 20190U
+#elif defined(CONFIG_TEST_HDT_PACKET_FORMAT_1)
+/* As below, the peripheral completes its count within the time the central
+ * waits after completing its count.
+ */
+#define COUNT_CENTRAL    20000U
+#define COUNT_PERIPHERAL 20450U
+#elif defined(CONFIG_USE_PHY_UPDATE_HDT)
+/* Two additional PHY Update iterations, to the LE HDT PHY and back to 2M, before
+ * finally staying on the LE HDT PHY.
+ */
+#define COUNT_CENTRAL    20000U
+#define COUNT_PERIPHERAL 20600U
+#elif defined(CONFIG_USE_NOTIFY) && !defined(CONFIG_USE_FULL_DUPLEX)
 /* Simplex GATT Notify is one-directional: only the peripheral transmits, and
  * every notification it sends is received by the central (1:1). The two counts
  * must therefore be equal. Unlike the full-duplex paths (where the peripheral
@@ -67,7 +86,27 @@
  *  GATT Write data length = 244 bytes
  *  Throughput = 400 * 244 * 8 = 780800 bps
  */
+#if defined(CONFIG_TEST_HDT_PACKET_FORMAT_1)
+/* LE HDT PHY emulated using LE 2M PHY radio mode, 69 octet Data Length, 251
+ * octet PDUs are fragmented into 69, 69, 69 and 44 octet payloads, the first
+ * three in a packet format 1 packet, measured 345 packets per second.
+ * Throughput = 345 * 244 * 8 = 673440 bps
+ */
+#define WRITE_RATE 673440 /* GATT Write bps recorded in this test */
+#elif defined(CONFIG_USE_PHY_UPDATE_HDT) && defined(CONFIG_SOC_COMPATIBLE_NRF54LX)
+/* LE HDT PHY using 4 Mbps radio mode, measured 550 packets per second.
+ * Throughput = 550 * 244 * 8 = 1073600 bps
+ */
+#define WRITE_RATE 1073600 /* GATT Write bps recorded in this test */
+#elif defined(CONFIG_USE_PHY_UPDATE_HDT)
+/* LE HDT PHY emulated using LE 2M PHY radio mode, 251 octet PDUs are
+ * fragmented into 242 and 9 octet payloads, measured 330 packets per second.
+ * Throughput = 330 * 244 * 8 = 644160 bps
+ */
+#define WRITE_RATE 644160 /* GATT Write bps recorded in this test */
+#else /* !CONFIG_USE_PHY_UPDATE_HDT */
 #define WRITE_RATE 780800 /* GATT Write bps recorded in this test */
+#endif /* !CONFIG_USE_PHY_UPDATE_HDT */
 
 /* Notify Throughput calculation:
  *  Simplex (one-directional): only the peripheral transmits data PDUs; the

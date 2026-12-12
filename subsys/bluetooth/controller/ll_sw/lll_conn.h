@@ -70,6 +70,15 @@ struct data_pdu_length {
 };
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
+/* Number of PHYs a frame space is maintained for: LE 1M, LE 2M and LE Coded */
+#define FSU_PHY_COUNT 3U
+
+/* Frame spaces in microseconds used on a PHY */
+struct lll_conn_fsu {
+	uint16_t ifs_acl_cp_us;
+	uint16_t ifs_acl_pc_us;
+};
+
 struct lll_conn {
 	struct lll_hdr hdr;
 
@@ -84,6 +93,13 @@ struct lll_conn {
 	uint16_t handle;
 	uint16_t interval;
 
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+	/* Non-zero when interval is in CONN_SCI_INT_UNIT_US units, i.e. applied by the
+	 * Connection Rate Update procedure.
+	 */
+	uint8_t interval_sci:1;
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+
 	uint16_t latency;
 	uint16_t latency_prepare;
 	uint16_t lazy_prepare;
@@ -94,6 +110,17 @@ struct lll_conn {
 	uint8_t data_chan_count:6;
 	uint8_t data_chan_sel:1;
 	uint8_t role:1;
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	/* Channel map to use from the instant, applied in LLL as low latency connection events
+	 * are prepared in ULL ahead of the instant by more than one connection interval.
+	 */
+	uint8_t data_chan_map_upd[PDU_CHANNEL_MAP_SIZE];
+	uint8_t data_chan_count_upd;
+	uint8_t data_chan_map_req;
+	uint8_t data_chan_map_ack;
+	uint16_t data_chan_map_instant;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 	union {
 		struct {
@@ -109,12 +136,20 @@ struct lll_conn {
 			uint8_t initiated:1;
 			uint8_t cancelled:1;
 			uint8_t forced:1;
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+			uint8_t chan_curr;
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
 		};
 
 		struct {
 			uint8_t initiated:1;
 			uint8_t cancelled:1;
 			uint8_t forced:1;
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+			uint8_t chan_curr;
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
 		} central;
 
 #if defined(CONFIG_BT_PERIPHERAL)
@@ -125,8 +160,13 @@ struct lll_conn {
 			uint8_t latency_enabled:1;
 
 #if defined(CONFIG_BT_CTLR_PHY)
-			uint8_t phy_rx_event:3;
+			uint8_t phy_rx_event:5;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+			uint8_t chan_curr;
+			uint8_t chan_prev;
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
 
 			uint32_t window_widening_periodic_us;
 			uint32_t window_widening_max_us;
@@ -134,6 +174,24 @@ struct lll_conn {
 			uint32_t window_widening_event_us;
 			uint32_t window_size_prepare_us;
 			uint32_t window_size_event_us;
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+			/* Window widening compensated by the drift compensation applied to
+			 * the ticker, removed from the event at window_widening_comp_event
+			 * which is the first one prepared after the ticker compensation.
+			 */
+			uint32_t window_widening_comp_us;
+			uint16_t window_widening_comp_event;
+			uint8_t window_widening_comp_req;
+			uint8_t window_widening_comp_ack;
+
+			/* Ticker interval is reduced by window_widening_periodic_us, rounded up
+			 * to microseconds, the receive window start is delayed by the excess over
+			 * window_widening_periodic_ns accumulated.
+			 */
+			uint32_t window_widening_periodic_ns;
+			uint32_t window_widening_delay_us;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 		} periph;
 #endif /* CONFIG_BT_PERIPHERAL */
 	};
@@ -149,14 +207,91 @@ struct lll_conn {
 		uint16_t default_tx_octets;
 		uint8_t update;
 	} dle;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LE HDT PHY data length set, Core v7.0 Vol 6, Part B, 4.5.10 */
+	struct {
+		struct data_pdu_length local;
+		struct data_pdu_length remote;
+		struct data_pdu_length eff;
+	} dle_hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	struct {
+		/* Indexed by the PHY bit position, PHY_1M at 0, PHY_2M at 1 and PHY_CODED at 2 */
+		struct lll_conn_fsu phy[FSU_PHY_COUNT];
+	} fsu;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+
 #if defined(CONFIG_BT_CTLR_PHY)
-	uint8_t phy_tx:3;
+	uint8_t phy_tx:5;
 	uint8_t phy_flags:1;
-	uint8_t phy_tx_time:3;
-	uint8_t phy_rx:3;
+	uint8_t phy_tx_time:5;
+	uint8_t phy_rx:5;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	struct {
+		/* HDT Packet Address, valid when hpa_valid is set */
+		uint8_t hpa[PDU_HPA_SIZE];
+
+		/* Members written in ULL context. They do not share a storage
+		 * unit with the members written in LLL context, a read-modify-
+		 * write in ULL preempted by LLL would otherwise lose the LLL
+		 * update.
+		 */
+		uint8_t hpa_valid:1;
+		/* Rate Indicator of transmitted packets, both directions use the
+		 * highest rate allowed by both the peers.
+		 */
+		uint8_t ri:3;
+		/* Payloads transmitted per packet, the peer's ACL Rx window
+		 * size when packet format 1 is used, otherwise 1. Set to 1
+		 * before a PHY update instant that stops transmitting on the
+		 * LE HDT PHY.
+		 */
+		uint8_t win_tx:3;
+		uint8_t :0;
+
+		/* Members written in LLL context */
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+		/* Flow control state is STOP */
+		uint8_t stop:1;
+		/* Payload at the head of the Tx queue held back by STOP */
+		uint8_t held:1;
+		/* Payloads CurrentPayloadNumber + k transmitted at least once,
+		 * bit k.
+		 */
+		uint8_t sent:4;
+		uint8_t :0;
+
+		/* Lengths of payloads CurrentPayloadNumber + 1 onwards in the
+		 * last packet format 1 packet transmitted.
+		 */
+		uint8_t tx_len[3];
+
+		/* Radio PHYs and Rate Indicator used in the current connection
+		 * event, latched in LLL prepare. The radio PHY of the LE HDT PHY
+		 * is returned by the radio HAL for the Rate Indicator. ULL
+		 * applies a PHY update instant before the previous connection
+		 * event has been aborted, its remaining packets use the
+		 * previous PHY.
+		 */
+		uint8_t phy_tx_event:5;
+		uint8_t :0;
+		uint8_t phy_rx_event:5;
+		uint8_t ri_event:3;
+
+		/* Invalid Packet Format received, terminate the connection. Set
+		 * in LLL context and cleared in ULL context.
+		 */
+		uint8_t fmt_err;
+	} hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	MEMQ_DECLARE(tx);
 	memq_link_t link_tx;
@@ -212,11 +347,61 @@ struct lll_conn {
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 };
 
+/* PHY used to configure the radio, latched in LLL prepare */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CONN_PHY_TX(lll) ((lll)->hdt.phy_tx_event)
+#define LLL_CONN_PHY_RX(lll) ((lll)->hdt.phy_rx_event)
+#define LLL_CONN_PHY_TX_HDT(lll) (((lll)->hdt.phy_tx_event & PHY_HDT) != 0U)
+#define LLL_CONN_PHY_RX_HDT(lll) (((lll)->hdt.phy_rx_event & PHY_HDT) != 0U)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CONN_PHY_TX(lll) ((lll)->phy_tx)
+#define LLL_CONN_PHY_RX(lll) ((lll)->phy_rx)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+/* Connection interval value at or above which the interval is in CONN_INT_UNIT_US units,
+ * below which it is a low latency connection interval in CONN_LOW_LAT_INT_UNIT_US units.
+ */
+#define CONN_INT_LOW_LAT_THRESHOLD 6U
+
+static inline bool lll_conn_interval_is_sci(const struct lll_conn *lll)
+{
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+	return lll->interval_sci != 0U;
+#else /* !CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+	ARG_UNUSED(lll);
+
+	return false;
+#endif /* !CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+}
+
+static inline bool lll_conn_interval_is_low_lat(const struct lll_conn *lll)
+{
+	return !lll_conn_interval_is_sci(lll) && (lll->interval < CONN_INT_LOW_LAT_THRESHOLD);
+}
+
+/* Connection interval in microseconds, for legacy, low latency and shorter connection
+ * interval units.
+ */
+static inline uint32_t lll_conn_interval_us(const struct lll_conn *lll)
+{
+	if (lll_conn_interval_is_sci(lll)) {
+		return (uint32_t)lll->interval * CONN_SCI_INT_UNIT_US;
+	}
+
+	if (lll->interval >= CONN_INT_LOW_LAT_THRESHOLD) {
+		return (uint32_t)lll->interval * CONN_INT_UNIT_US;
+	}
+
+	return ((uint32_t)lll->interval + 1U) * CONN_LOW_LAT_INT_UNIT_US;
+}
+
 int lll_conn_init(void);
 int lll_conn_reset(void);
 void lll_conn_flush(uint16_t handle, struct lll_conn *lll);
 
 void lll_conn_prepare_reset(void);
+void lll_conn_phy_event_latch(struct lll_conn *lll);
+void lll_conn_chan_map_update(struct lll_conn *lll, uint16_t event_counter);
 int lll_conn_central_is_abort_cb(void *next, void *curr,
 				 lll_prepare_cb_t *resume_cb);
 int lll_conn_peripheral_is_abort_cb(void *next, void *curr,
@@ -230,9 +415,13 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx);
 uint8_t lll_conn_force_md_cnt_set(uint8_t force_md_cnt);
 
 extern struct lll_conn *ull_conn_lll_get(uint16_t handle);
+extern struct lll_conn *ull_conn_lll_is_valid_get(struct lll_conn *lll);
 extern void ull_conn_lll_tx_demux_sched(struct lll_conn *lll);
 extern void ull_conn_lll_ack_enqueue(uint16_t handle, struct node_tx *tx);
 extern uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+extern uint16_t ull_conn_lll_hdt_max_tx_sum_get(struct lll_conn *lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 /* Vendor initializer for the connection meta member, called after the native members are set.
  * Writes memory only: radio resources are acquired after the connection request.

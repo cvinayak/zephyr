@@ -11,11 +11,14 @@
 #include <zephyr/toolchain.h>
 #include <soc.h>
 
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
 #include "hal/cpu.h"
 #include "hal/ccm.h"
 #include "hal/radio.h"
+#include "hal/radio_hdt.h"
 #include "hal/radio_df.h"
 
 #include "util/util.h"
@@ -33,11 +36,13 @@
 #include "lll_df_types.h"
 #include "lll_df.h"
 #include "lll_conn.h"
+#include "lll_chan.h"
 
 #include "lll_internal.h"
 #include "lll_df_internal.h"
 #include "lll_tim_internal.h"
 #include "lll_prof_internal.h"
+#include "lll_hdt_internal.h"
 
 #include <zephyr/bluetooth/hci_types.h>
 
@@ -56,6 +61,13 @@ static void isr_tx_deferred_set(void *param);
 
 static void empty_tx_init(void);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static enum radio_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu);
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct radio_hdt_hdr *hdr);
+static void hdt_tx_ack(struct lll_conn *lll, uint8_t len);
+static void hdt_rx_enqueue(struct lll_conn *lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready,
 				    uint8_t packet_status);
@@ -71,10 +83,46 @@ static uint8_t is_aborted;
 static uint16_t tx_cnt;
 static uint16_t trx_cnt;
 static uint8_t trx_busy_iteration;
+static uint8_t is_forced_defer;
+
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+/* Set when a non-empty (Length>0) PDU is tx/rx'd in the event; reported to ULL
+ * via node_rx_event_done to drive subrating continuation events (Vol 6, B, 4.5.1).
+ */
+static uint8_t has_nonempty_pdu;
+#define SUBRATE_NONEMPTY_PDU_INIT() { has_nonempty_pdu = 0U; }
+#define SUBRATE_NONEMPTY_PDU_SET(_len) \
+		do { \
+			if ((_len) != 0U) { \
+				has_nonempty_pdu = 1U; \
+			} \
+		} while (false)
+#else /* !CONFIG_BT_CTLR_SUBRATING */
+#define SUBRATE_NONEMPTY_PDU_INIT()
+#define SUBRATE_NONEMPTY_PDU_SET(_len)
+#endif /* !CONFIG_BT_CTLR_SUBRATING */
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 static uint8_t mic_state;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Received NESN and SN fields, and whether short format was received */
+static struct radio_hdt_hdr hdt_rx_hdr;
+static bool hdt_rx_fmt_err;
+
+/* Received payload ExpectedPayloadNumber is payload P+hdt_rx_k, followed by
+ * hdt_rx_n - 1 valid payloads in sequence. hdt_rx_extra of them are accepted
+ * after the first and enqueued at the end of isr_rx.
+ */
+static uint8_t hdt_rx_k;
+static uint8_t hdt_rx_n;
+static uint8_t hdt_rx_extra;
+
+/* Tx nodes acknowledged by payloads CurrentPayloadNumber + 1 onwards */
+static struct node_tx *hdt_tx_release[RADIO_HDT_WIN_MAX - 1U];
+static uint8_t hdt_tx_release_cnt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_FORCE_MD_COUNT) && \
 	(CONFIG_BT_CTLR_FORCE_MD_COUNT > 0)
@@ -156,11 +204,44 @@ void lll_conn_prepare_reset(void)
 	crc_expire = 0U;
 	is_aborted = 0U;
 	trx_busy_iteration = 0U;
+	is_forced_defer = 0U;
+
+	SUBRATE_NONEMPTY_PDU_INIT();
 
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	mic_state = LLL_CONN_MIC_NONE;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+void lll_conn_phy_event_latch(struct lll_conn *lll)
+{
+	lll->hdt.phy_tx_event = (lll->phy_tx == PHY_HDT) ? radio_hdt_phy_get(lll->hdt.ri) :
+						       lll->phy_tx;
+	lll->hdt.phy_rx_event = (lll->phy_rx == PHY_HDT) ? radio_hdt_phy_get(lll->hdt.ri) :
+						       lll->phy_rx;
+	lll->hdt.ri_event = lll->hdt.ri;
+
+	/* Packet format 1 is only transmitted on the LE HDT PHY, payloads
+	 * CurrentPayloadNumber + 1 onwards are not sent on other PHYs.
+	 */
+	if ((lll->phy_tx & PHY_HDT) == 0U) {
+		lll->hdt.sent &= BIT(0);
+	}
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+void lll_conn_chan_map_update(struct lll_conn *lll, uint16_t event_counter)
+{
+	if ((lll->data_chan_map_req != lll->data_chan_map_ack) &&
+	    (((event_counter - lll->data_chan_map_instant) & 0xFFFF) <= 0x7FFF)) {
+		memcpy(lll->data_chan_map, lll->data_chan_map_upd, sizeof(lll->data_chan_map));
+		lll->data_chan_count = lll->data_chan_count_upd;
+		lll->data_chan_map_ack = lll->data_chan_map_req;
+	}
+}
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 #if defined(CONFIG_BT_CENTRAL)
 /* Number of times central event being aborted by same event instance be skipped */
@@ -176,8 +257,13 @@ int lll_conn_central_is_abort_cb(void *next, void *curr,
 
 	if (next != curr) {
 		/* Do not be aborted by a different event if near supervision timeout */
-		if ((lll->forced == 1U) && (trx_cnt < 1U)) {
-			return 0;
+		if ((lll->forced != 0U) && ((next == NULL) || (trx_cnt < 1U))) {
+			/* Overlapping event is deferred, close this event early */
+			if (next != NULL) {
+				is_forced_defer = 1U;
+			}
+
+			return -EBUSY;
 		}
 
 	} else if ((next == curr) && (trx_cnt < 1U) &&
@@ -212,8 +298,13 @@ int lll_conn_peripheral_is_abort_cb(void *next, void *curr,
 
 	if (next != curr) {
 		/* Do not be aborted by a different event if near supervision timeout */
-		if ((lll->forced == 1U) && (tx_cnt < 1U)) {
-			return 0;
+		if ((lll->forced != 0U) && ((next == NULL) || (tx_cnt < 1U))) {
+			/* Overlapping event is deferred, close this event early */
+			if (next != NULL) {
+				is_forced_defer = 1U;
+			}
+
+			return -EBUSY;
 		}
 
 	} else if ((next == curr) && (tx_cnt < 1U) &&
@@ -302,11 +393,15 @@ void lll_conn_abort_cb(struct lll_prepare_param *prepare_param, void *param)
 	e->crc_valid = 0U;
 	e->is_aborted = 1U;
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	e->has_nonempty_pdu = 0U;
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	e->mic_state = LLL_CONN_MIC_NONE;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
-	lll_done(param);
+	lll_done(prepare_param->param);
 }
 
 void lll_conn_isr_rx(void *param)
@@ -335,6 +430,15 @@ void lll_conn_isr_rx(void *param)
 
 	/* Read radio status and events */
 	trx_done = radio_is_done();
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR) && !trx_done) {
+		/* ISR latency is measured from the on-air packet END
+		 * timestamp, no END captured when the ISR is due to Rx timeout
+		 * or explicit radio disable, hence do not measure latency.
+		 */
+		lll_prof_latency_invalidate();
+	}
+
 	if (trx_done) {
 		crc_ok = radio_crc_is_valid();
 		rssi_ready = radio_rssi_is_ready();
@@ -354,6 +458,18 @@ void lll_conn_isr_rx(void *param)
 
 	/* No Rx */
 	if (!trx_done) {
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+		lll = param;
+
+		/* Increase bad channel count for reception timeout, except for a Central's first
+		 * reception in the event when the Peripheral may be using its peripheral latency.
+		 */
+		if ((lll->role == BT_HCI_ROLE_PERIPHERAL) || (trx_cnt != 0U) ||
+		    (lll->latency == 0U)) {
+			lll_chan_metrics_chan_bad(lll->chan_curr);
+		}
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
+
 		radio_isr_set(isr_done, param);
 		radio_disable();
 
@@ -372,6 +488,24 @@ void lll_conn_isr_rx(void *param)
 	LL_ASSERT_DBG(node_rx);
 
 	pdu_data_rx = (void *)node_rx->pdu;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	hdt_rx_fmt_err = false;
+	hdt_rx_n = 0U;
+	hdt_rx_extra = 0U;
+	hdt_tx_release_cnt = 0U;
+	if (crc_ok && LLL_CONN_PHY_RX_HDT(lll)) {
+		enum radio_hdt_rx_result result;
+
+		/* Check HPA-A, HEC-C and CRC-32, and convert to Data PDU */
+		result = hdt_rx_pkt_parse(lll, pdu_data_rx);
+		if (result == RADIO_HDT_RX_INVALID) {
+			crc_ok = 0U;
+		} else if (result == RADIO_HDT_RX_FMT_ERR) {
+			hdt_rx_fmt_err = true;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 	if (crc_ok) {
 		uint32_t err;
@@ -397,11 +531,24 @@ void lll_conn_isr_rx(void *param)
 			goto lll_conn_isr_rx_exit;
 		}
 
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+		/* Increase bad channel count for previously a CRC error */
+		if (crc_expire != 0U) {
+			lll_chan_metrics_chan_bad(lll->chan_curr);
+		}
+
+		/* Increase good channel count for successful reception */
+		lll_chan_metrics_chan_good(lll->chan_curr);
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
+
 		/* Reset CRC expiry counter */
 		crc_expire = 0U;
 
 		/* CRC valid flag used to detect supervision timeout */
 		crc_valid = 1U;
+
+		/* Non-empty Rx keeps the subrating continuation window open */
+		SUBRATE_NONEMPTY_PDU_SET(pdu_data_rx->len);
 	} else {
 		/* Start CRC error countdown, if not already started */
 		if (crc_expire == 0U) {
@@ -411,7 +558,21 @@ void lll_conn_isr_rx(void *param)
 		/* CRC error countdown */
 		crc_expire--;
 		is_done = (crc_expire == 0U);
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+		/* Increase bad channel count for consecutive CRC error */
+		if (is_done != 0U) {
+			lll_chan_metrics_chan_bad(lll->chan_curr);
+		}
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
 	}
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT) && defined(CONFIG_BT_PERIPHERAL)
+	/* Peripheral tx-rx starts using current channel */
+	if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+		lll->periph.chan_prev = lll->periph.chan_curr;
+	}
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT && CONFIG_BT_PERIPHERAL */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX) && defined(CONFIG_BT_CTLR_LE_ENC)
 		if (lll->enc_rx) {
@@ -461,11 +622,17 @@ void lll_conn_isr_rx(void *param)
 			      (pdu_data_rx->md == 0) &&
 			      (pdu_data_tx->md == 0) &&
 			      (pdu_data_tx->len == 0));
+
 	/* Do not continue anymore if this event had continued despite an abort requested by same
 	 * connection instance when overlapping due to connection event length being larger than
 	 * the connection interval.
 	 */
 	is_done = is_done || (trx_busy_iteration != 0U);
+
+	/* Do not continue if forced and an overlapping event has been deferred, so that the
+	 * overlapping event can resume.
+	 */
+	is_done = is_done || (is_forced_defer != 0U);
 
 	if (is_done) {
 		radio_isr_set(isr_done, param);
@@ -499,7 +666,7 @@ void lll_conn_isr_rx(void *param)
 		radio_tmr_tifs_set(lll->tifs_rx_us);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-		radio_switch_complete_and_rx(lll->phy_rx);
+		radio_switch_complete_and_rx(LLL_CONN_PHY_RX(lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 		radio_switch_complete_and_rx(0);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -532,7 +699,7 @@ void lll_conn_isr_rx(void *param)
 	pa_lna_enable_us =
 		radio_tmr_tifs_base_get() + lll->tifs_tx_us - cte_len - HAL_RADIO_GPIO_PA_OFFSET;
 #if defined(CONFIG_BT_CTLR_PHY)
-	pa_lna_enable_us -= radio_rx_chain_delay_get(lll->phy_rx, PHY_FLAGS_S8);
+	pa_lna_enable_us -= radio_rx_chain_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
 #else /* !CONFIG_BT_CTLR_PHY */
 	pa_lna_enable_us -= radio_rx_chain_delay_get(0, PHY_FLAGS_S2);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -541,8 +708,12 @@ void lll_conn_isr_rx(void *param)
 
 	/* assert if radio packet ptr is not set and radio started tx */
 	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
-		LL_ASSERT_MSG(!radio_is_ready(), "%s: Radio ISR latency: %u", __func__,
-			      lll_prof_latency_get());
+		if (radio_is_ready()) {
+			lll_prof_cputime_capture();
+			LL_ASSERT_MSG(false, "%s: %u %u %u Radio ISR latency: %u (%u)", __func__,
+				      trx_cnt, crc_ok, pdu_data_rx->len,
+				      lll_prof_latency_get(), lll_prof_cputime_get());
+		}
 	} else {
 		LL_ASSERT_ERR(!radio_is_ready());
 	}
@@ -583,6 +754,14 @@ lll_conn_isr_rx_exit:
 		is_ull_rx = 1U;
 	}
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	for (uint8_t i = 0U; i < hdt_tx_release_cnt; i++) {
+		ull_conn_lll_ack_enqueue(lll->handle, hdt_tx_release[i]);
+
+		is_ull_rx = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (is_rx_enqueue) {
 #if defined(CONFIG_SOC_NRF52832) && \
 	defined(CONFIG_BT_CTLR_LE_ENC) && \
@@ -608,6 +787,14 @@ lll_conn_isr_rx_exit:
 		ull_rx_put(node_rx->hdr.link, node_rx);
 		is_ull_rx = 1U;
 	}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (hdt_rx_extra != 0U) {
+		hdt_rx_enqueue(lll);
+
+		is_ull_rx = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 	if (cte_ready) {
@@ -655,6 +842,7 @@ lll_conn_isr_rx_exit:
 
 void lll_conn_isr_tx(void *param)
 {
+	struct node_rx_pdu *node_rx_prof;
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
 	static struct pdu_data *pdu_tx;
 	uint8_t cte_len;
@@ -664,7 +852,13 @@ void lll_conn_isr_tx(void *param)
 
 	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
 		lll_prof_latency_capture();
+		node_rx_prof = lll_prof_reserve();
 	}
+
+	/* Call to ensure packet/event timer accumulates the elapsed time
+	 * under single timer use, and/or wait for PHYEND when using PLLEN state.
+	 */
+	(void)radio_is_tx_done();
 
 	/* Clear radio tx status and events */
 	lll_isr_tx_status_reset();
@@ -699,7 +893,7 @@ void lll_conn_isr_tx(void *param)
 			(void)lll_df_conf_cte_rx_enable(df_rx_params->slot_durations,
 						  df_rx_params->ant_sw_len, df_rx_params->ant_ids,
 						  df_rx_cfg->chan, CTE_INFO_IN_S1_BYTE,
-						  lll->phy_rx);
+						  LLL_CONN_PHY_RX(lll));
 		} else {
 			lll_df_conf_cte_info_parsing_enable();
 		}
@@ -714,8 +908,8 @@ void lll_conn_isr_tx(void *param)
 	/* Use special API for SOC that requires compensation for PHYEND event delay. */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_with_delay_compensation_and_tx(lll->phy_rx,
-							     PHY_FLAGS_UNUSED, lll->phy_tx,
+	radio_switch_complete_with_delay_compensation_and_tx(LLL_CONN_PHY_RX(lll),
+							     PHY_FLAGS_UNUSED, LLL_CONN_PHY_TX(lll),
 							     lll->phy_flags, end_evt_delay);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_with_delay_compensation_and_tx(PHY_LEGACY,
@@ -732,7 +926,7 @@ void lll_conn_isr_tx(void *param)
  */
 #if !defined(CONFIG_BT_CTLR_DF_PHYEND_OFFSET_COMPENSATION_ENABLE)
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_tx(lll->phy_rx, PHY_FLAGS_UNUSED, lll->phy_tx,
+	radio_switch_complete_and_tx(LLL_CONN_PHY_RX(lll), PHY_FLAGS_UNUSED, LLL_CONN_PHY_TX(lll),
 				     lll->phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_tx(PHY_LEGACY, PHY_FLAGS_UNUSED, PHY_LEGACY, PHY_FLAGS_UNUSED);
@@ -747,6 +941,10 @@ void lll_conn_isr_tx(void *param)
 			      lll_prof_latency_get());
 	} else {
 		LL_ASSERT_ERR(!radio_is_ready());
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
+		lll_prof_cputime_capture();
 	}
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
@@ -778,9 +976,9 @@ void lll_conn_isr_tx(void *param)
 	 *       target implementation?
 	 */
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_chain_delay_get(lll->phy_tx, PHY_FLAGS_S8);
+	hcto += radio_rx_address_delay_get(LLL_CONN_PHY_TX(lll), PHY_FLAGS_S8);
 #else /* !CONFIG_BT_CTLR_PHY */
-	hcto += radio_rx_chain_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
+	hcto += radio_rx_address_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 #endif /* !CONFIG_BT_CTLR_PHY */
 #endif /* FIXME: Why different for BabbleSIM? */
 
@@ -788,11 +986,11 @@ void lll_conn_isr_tx(void *param)
 	hcto += cte_len;
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_TX */
 #if defined(CONFIG_BT_CTLR_PHY)
-	hcto += radio_rx_chain_delay_get(lll->phy_rx, PHY_FLAGS_S8);
-	hcto += addr_us_get(lll->phy_rx);
-	hcto -= radio_tx_chain_delay_get(lll->phy_tx, lll->phy_flags);
+	hcto += radio_rx_address_delay_get(LLL_CONN_PHY_RX(lll), PHY_FLAGS_S8);
+	hcto += addr_us_get(LLL_CONN_PHY_RX(lll));
+	hcto -= radio_tx_chain_delay_get(LLL_CONN_PHY_TX(lll), lll->phy_flags);
 #else /* !CONFIG_BT_CTLR_PHY */
-	hcto += radio_rx_chain_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
+	hcto += radio_rx_address_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 	hcto += addr_us_get(0);
 	hcto -= radio_tx_chain_delay_get(PHY_LEGACY, PHY_FLAGS_UNUSED);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -820,11 +1018,18 @@ void lll_conn_isr_tx(void *param)
 	*/
 
 #if defined(HAL_RADIO_GPIO_HAVE_LNA_PIN)
+	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
+		/* PA/LNA enable is overwriting packet end used in ISR
+		 * profiling, hence back it up for later use.
+		 */
+		lll_prof_radio_end_backup();
+	}
+
 	radio_gpio_lna_setup();
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(radio_tmr_tifs_base_get() + lll->tifs_rx_us -
 				 (EVENT_CLOCK_JITTER_US << 1) -
-				 radio_tx_chain_delay_get(lll->phy_tx,
+				 radio_tx_chain_delay_get(LLL_CONN_PHY_TX(lll),
 							  lll->phy_flags) -
 				 HAL_RADIO_GPIO_LNA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */
@@ -840,6 +1045,10 @@ void lll_conn_isr_tx(void *param)
 #if defined(CONFIG_BT_CTLR_LOW_LAT)
 	ull_conn_lll_tx_demux_sched(lll);
 #endif /* CONFIG_BT_CTLR_LOW_LAT */
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PROFILE_ISR)) {
+		lll_prof_reserve_send(node_rx_prof);
+	}
 }
 
 void lll_conn_rx_pkt_set(struct lll_conn *lll)
@@ -864,7 +1073,7 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 	max_rx_octets = max_rx_octets_get(lll);
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	phy = lll->phy_rx;
+	phy = LLL_CONN_PHY_RX(lll);
 #else /* !CONFIG_BT_CTLR_PHY */
 	phy = 0U;
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -872,6 +1081,11 @@ void lll_conn_rx_pkt_set(struct lll_conn *lll)
 	radio_phy_set(phy, PHY_FLAGS_S8);
 
 	if (0) {
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	} else if ((phy & PHY_HDT) != 0U) {
+		radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_DC, phy);
+		radio_hdt_rx_pkt_set();
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	} else if (lll->enc_rx) {
 		radio_pkt_configure(RADIO_PKT_CONF_LENGTH_8BIT, (max_rx_octets + PDU_MIC_SIZE),
@@ -917,7 +1131,7 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 	}
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	phy = lll->phy_tx;
+	phy = LLL_CONN_PHY_TX(lll);
 	flags = lll->phy_flags;
 #else /* !CONFIG_BT_CTLR_PHY */
 	phy = 0U;
@@ -925,6 +1139,57 @@ void lll_conn_tx_pkt_set(struct lll_conn *lll, struct pdu_data *pdu_data_tx)
 #endif /* !CONFIG_BT_CTLR_PHY */
 
 	radio_phy_set(phy, flags);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if ((phy & PHY_HDT) != 0U) {
+		const bool is_null = (lll->empty != 0U) || (lll->hdt.held != 0U);
+		/* Flow control STOP sent while no Rx buffer is available */
+		const bool stop = (ull_pdu_rx_alloc_peek(3) == NULL);
+		struct radio_hdt_hdr hdr = {
+			.cnt = 1U,
+			.nesn = lll->hdt.nesn,
+			.sn = lll->hdt.sn,
+			.ll_id = pdu_data_tx->ll_id,
+			.len = pdu_data_tx->len,
+			.md_cie = pdu_data_tx->md,
+			.ri = lll->hdt.ri_event,
+			.snr = RADIO_HDT_SNR_NONE,
+			.stop = stop ? 1U : 0U,
+		};
+
+		if (is_null) {
+			/* Null PDU uses the short format, or packet format 0
+			 * with NPI to include the Stop feature.
+			 */
+			hdr.is_short = stop ? 0U : 1U;
+			hdr.npi = 1U;
+			hdr.len = 0U;
+		} else if (!stop && (lll->hdt.stop == 0U) && (lll->hdt.win_tx > 1U)
+#if defined(CONFIG_BT_CTLR_LE_ENC)
+			   && (lll->enc_tx == 0U)
+#endif /* CONFIG_BT_CTLR_LE_ENC */
+			   ) {
+			/* Packet format 1 with payloads CurrentPayloadNumber
+			 * onwards, one block each.
+			 */
+			hdr.pl[0].data = pdu_data_tx->lldata;
+			hdr.pl[0].len = pdu_data_tx->len;
+			hdr.pl[0].ll_id = pdu_data_tx->ll_id;
+
+			hdr.cnt = hdt_pf1_tx_units_get(lll, &hdr);
+			if (hdr.cnt > 1U) {
+				hdr.pf1 = 1U;
+
+				lll->hdt.sent |= BIT_MASK(hdr.cnt);
+			}
+		}
+
+		radio_hdt_pkt_configure(RADIO_PKT_CONF_PDU_TYPE_DC, phy);
+		radio_hdt_tx_pkt_set(lll->hdt.hpa, lll->crc_init, &hdr, pdu_data_tx->lldata);
+
+		return;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_TX)
 	if (pdu_data_tx->cp) {
@@ -959,8 +1224,35 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 	memq_link_t *link;
 
 	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Flow control STOP, only payloads with LLID 0b11 are transmitted */
+	lll->hdt.held = 0U;
+	if (!lll->empty && link && LLL_CONN_PHY_TX_HDT(lll) && (lll->hdt.stop != 0U)) {
+		p = (void *)(tx->pdu + lll->packet_tx_head_offset);
+		if ((lll->packet_tx_head_offset != 0U) || (p->ll_id != PDU_DATA_LLID_CTRL)) {
+			lll->hdt.held = 1U;
+
+			p = (void *)radio_pkt_empty_get();
+			p->md = 1U;
+			*pdu_data_tx = p;
+
+			return;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (lll->empty || !link) {
 		lll->empty = 1U;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Empty PDU on a GFSK PHY uses CurrentPayloadNumber, it can be
+		 * acknowledged by the peer after a PHY update to LE HDT PHY.
+		 */
+		if (!LLL_CONN_PHY_TX_HDT(lll)) {
+			lll->hdt.sent |= BIT(0);
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		p = (void *)radio_pkt_empty_get();
 		if (link || FORCE_MD_CNT_GET()) {
@@ -972,6 +1264,13 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 		uint16_t max_tx_octets;
 
 		p = (void *)(tx->pdu + lll->packet_tx_head_offset);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Payload CurrentPayloadNumber transmitted, it can be
+		 * acknowledged by the peer.
+		 */
+		lll->hdt.sent |= BIT(0);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (!lll->packet_tx_head_len) {
 			lll->packet_tx_head_len = p->len;
@@ -1019,6 +1318,12 @@ void lll_conn_pdu_tx_prep(struct lll_conn *lll, struct pdu_data **pdu_data_tx)
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH_CLEAR */
 	}
 
+	/* A non-empty Tx keeps the subrating continuation window open. Done here
+	 * (the shared Tx-prep) so the Central's first PDU prepared in
+	 * lll_central_prepare is counted too, not only the Tx prepared in isr_rx.
+	 */
+	SUBRATE_NONEMPTY_PDU_SET(p->len);
+
 	*pdu_data_tx = p;
 }
 
@@ -1053,6 +1358,10 @@ static void isr_done(void *param)
 	e->crc_valid = crc_valid;
 	e->is_aborted = is_aborted;
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	e->has_nonempty_pdu = has_nonempty_pdu;
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
 #if defined(CONFIG_BT_CTLR_LE_ENC)
 	e->mic_state = mic_state;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
@@ -1074,12 +1383,24 @@ static void isr_done(void *param)
 
 			e->drift.start_to_address_actual_us =
 				radio_tmr_aa_restore() - radio_tmr_ready_get();
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+			/* Relative to the ticker expiry, without the receive window delay */
+			e->drift.start_to_address_actual_us +=
+				lll->periph.window_widening_delay_us;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 			e->drift.window_widening_event_us =
 				lll->periph.window_widening_event_us;
 			e->drift.preamble_to_addr_us = preamble_to_addr_us;
 
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+			/* Window widening is removed in the first event prepared after the
+			 * ticker drift compensation, as events already in the pipeline use the
+			 * uncompensated anchor point.
+			 */
+#else /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 			/* Reset window widening, as anchor point sync-ed */
 			lll->periph.window_widening_event_us = 0;
+#endif /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 			lll->periph.window_size_event_us = 0;
 		}
 	}
@@ -1101,6 +1422,12 @@ static uint16_t max_rx_octets_get(struct lll_conn *lll)
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	max_rx_octets = lll->dle.eff.max_rx_octets;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
+		max_rx_octets = lll->dle_hdt.eff.max_rx_octets;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #else /* !CONFIG_BT_CTLR_DATA_LENGTH */
 	ARG_UNUSED(lll);
 	max_rx_octets = PDU_DC_PAYLOAD_SIZE_MIN;
@@ -1134,14 +1461,87 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 #error "Undefined HAL_RADIO_PDU_LEN_MAX."
 #endif
 
+	bool is_ack;
+	bool is_new;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	uint8_t ack_cnt = 1U;
+
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
+		/* Acknowledged payloads are bounded by the payloads sent,
+		 * win_tx can have been reduced since they were sent.
+		 */
+		const uint8_t win = LLL_CONN_PHY_TX_HDT(lll) ? RADIO_HDT_WIN_MAX : 1U;
+		uint8_t ack_mask;
+
+		if (hdt_rx_fmt_err ||
+		    (lll_hdt_rx_ack_get(&hdt_rx_hdr, win, lll->hdt.sn, lll->hdt.sent, &ack_cnt,
+					&ack_mask) != RADIO_HDT_RX_VALID)) {
+			/* Invalid Packet Format, close the event and
+			 * terminate the connection.
+			 */
+			lll->hdt.fmt_err = 1U;
+
+			return -EINVAL;
+		}
+
+		/* Flow control state, a short format packet sets GO */
+		lll->hdt.stop = hdt_rx_hdr.stop;
+
+		/* NESN acknowledges payloads CurrentPayloadNumber to
+		 * NESN - 1, payloads are received in sequence.
+		 */
+		is_ack = (ack_cnt != 0U);
+		is_new = (hdt_rx_n != 0U);
+
+		/* Short format transmitted has no payload to be acknowledged,
+		 * an Empty PDU sent on a GFSK PHY before the PHY update and not
+		 * received by the peer is not resent.
+		 */
+		if (!is_ack && (lll->empty != 0U)) {
+			struct pdu_data *pdu_data_tx;
+
+			lll->empty = 0U;
+			lll->hdt.sent = 0U;
+
+			pdu_data_tx = (void *)radio_pkt_empty_get();
+			if (IS_ENABLED(CONFIG_BT_CENTRAL) && !lll->role &&
+			    !pdu_data_rx->md) {
+				*is_done = !pdu_data_tx->md;
+			}
+		}
+	} else
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	{
+		is_ack = (pdu_data_rx->nesn != lll->sn);
+		is_new = (pdu_data_rx->sn == lll->nesn);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Flow control state is GO on a GFSK PHY */
+		lll->hdt.stop = 0U;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	}
+
 	/* Ack for tx-ed data */
-	if (pdu_data_rx->nesn != lll->sn) {
+	if (is_ack) {
 		struct pdu_data *pdu_data_tx;
 		struct node_tx *tx;
 		memq_link_t *link;
 
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT) && defined(CONFIG_BT_PERIPHERAL)
+		/* Previous event used channel is good as ack-ed by the peer */
+		if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+			lll_chan_metrics_chan_good(lll->periph.chan_prev);
+		}
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT && CONFIG_BT_PERIPHERAL */
+
 		/* Increment sequence number */
 		lll->sn++;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lll->hdt.sn++;
+		lll->hdt.sent >>= 1;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_PERIPHERAL)
 		/* First ack (and redundantly any other ack) enable use of
@@ -1214,16 +1614,49 @@ static inline int isr_rx_pdu(struct lll_conn *lll, struct pdu_data *pdu_data_rx,
 				*is_done = !pdu_data_tx->md;
 			}
 		}
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* Payloads CurrentPayloadNumber + 1 onwards of the last
+		 * packet format 1 packet transmitted.
+		 */
+		for (uint8_t i = 1U; i < ack_cnt; i++) {
+			lll->sn++;
+			lll->hdt.sn++;
+			lll->hdt.sent >>= 1;
+
+			hdt_tx_ack(lll, lll->hdt.tx_len[i - 1U]);
+		}
+
+		if (ack_cnt < ARRAY_SIZE(lll->hdt.tx_len)) {
+			(void)memmove(lll->hdt.tx_len, &lll->hdt.tx_len[ack_cnt],
+				      sizeof(lll->hdt.tx_len) - ack_cnt);
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	}
 
 	/* process received data */
-	if ((pdu_data_rx->sn == lll->nesn) &&
+	if (is_new &&
 	    /* check so that we will NEVER use the rx buffer reserved for empty
 	     * packet and internal control enqueue
 	     */
 	    (ull_pdu_rx_alloc_peek(3) != 0)) {
 		/* Increment next expected serial number */
 		lll->nesn++;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		lll->hdt.nesn++;
+
+		/* Payloads following in sequence, an Rx buffer each and the
+		 * reserved ones kept.
+		 */
+		while (((hdt_rx_extra + 1U) < hdt_rx_n) &&
+		       (ull_pdu_rx_alloc_peek(3U + hdt_rx_extra + 1U) != NULL)) {
+			hdt_rx_extra++;
+
+			lll->nesn++;
+			lll->hdt.nesn++;
+		}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 		if (pdu_data_rx->len != 0) {
 #if defined(CONFIG_BT_CTLR_LE_ENC)
@@ -1326,6 +1759,206 @@ static void empty_tx_init(void)
 	 * not modified at runtime.
 	 */
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static enum radio_hdt_rx_result hdt_rx_pkt_parse(struct lll_conn *lll, struct pdu_data *pdu)
+{
+	struct radio_hdt_hdr *hdr = &hdt_rx_hdr;
+	enum radio_hdt_rx_result result;
+
+	result = radio_hdt_rx_pkt_parse(lll->hdt.hpa, lll->crc_init, max_rx_octets_get(lll),
+					false, hdr, NULL);
+	if (result != RADIO_HDT_RX_VALID) {
+		return result;
+	}
+
+	/* Payload ExpectedPayloadNumber and the valid payloads following it */
+	hdt_rx_k = (lll->hdt.nesn - hdr->sn) & RADIO_HDT_SN_MASK;
+	while (((hdt_rx_k + hdt_rx_n) < hdr->cnt) &&
+	       (hdr->pl[hdt_rx_k + hdt_rx_n].valid != 0U)) {
+		hdt_rx_n++;
+	}
+
+	pdu->md = hdr->md_cie;
+	if (hdt_rx_n != 0U) {
+		const struct radio_hdt_pl *pl = &hdr->pl[hdt_rx_k];
+
+		radio_hdt_rx_payload_copy(hdr, hdt_rx_k, pdu->lldata);
+		pdu->ll_id = pl->ll_id;
+		pdu->len = pl->len;
+	} else {
+		pdu->ll_id = PDU_DATA_LLID_DATA_CONTINUE;
+		pdu->len = 0U;
+	}
+
+	return RADIO_HDT_RX_VALID;
+}
+
+static uint8_t hdt_pf1_tx_units_get(struct lll_conn *lll, struct radio_hdt_hdr *hdr)
+{
+	const uint16_t max_tx_octets = ull_conn_lll_max_tx_octets_get(lll);
+	const uint16_t max_sum = ull_conn_lll_hdt_max_tx_sum_get(lll);
+	struct pdu_data *pdu;
+	struct node_tx *tx;
+	memq_link_t *link;
+	uint16_t pz_len;
+	uint16_t total;
+	uint16_t sum;
+	uint16_t off;
+	uint8_t cnt;
+
+	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+	if (link == NULL) {
+		return 1U;
+	}
+
+	/* Payload CurrentPayloadNumber, prepared from the Tx node at the head */
+	sum = hdr->pl[0].len;
+	pz_len = (sum != 0U) ? (sum + PDU_HDT_CRC_SIZE) : 0U;
+	total = lll->packet_tx_head_len;
+	off = lll->packet_tx_head_offset + hdr->pl[0].len;
+	cnt = 1U;
+
+	while (cnt < lll->hdt.win_tx) {
+		struct radio_hdt_pl *pl = &hdr->pl[cnt];
+		memq_link_t *link_next;
+		struct node_tx *tx_next;
+		uint16_t total_next;
+		uint16_t off_next;
+		uint8_t ll_id;
+		uint16_t len;
+
+		if (off >= total) {
+			/* Next Tx node, its PDU header is not yet modified */
+			link_next = link->next;
+			if (link_next == lll->memq_tx.tail) {
+				break;
+			}
+
+			tx_next = link_next->mem;
+			pdu = (void *)tx_next->pdu;
+
+			/* Control PDUs are not fragmented */
+			if ((pdu->ll_id == PDU_DATA_LLID_CTRL) && (pdu->len > max_tx_octets)) {
+				break;
+			}
+
+			total_next = pdu->len;
+			off_next = 0U;
+			ll_id = pdu->ll_id;
+		} else {
+			/* Next fragment of the Tx node */
+			link_next = link;
+			tx_next = tx;
+			pdu = (void *)tx->pdu;
+			total_next = total;
+			off_next = off;
+			ll_id = PDU_DATA_LLID_DATA_CONTINUE;
+		}
+
+		len = MIN(total_next - off_next, max_tx_octets);
+
+		if ((radio_hdt_pf1_pkt_len_get(cnt + 1U, pz_len + len + PDU_HDT_CRC_SIZE) >
+		     UINT8_MAX) ||
+		     ((max_sum != 0U) && ((sum + len) > max_sum))) {
+			break;
+		}
+
+		pl->data = &pdu->lldata[off_next];
+		pl->len = len;
+		pl->ll_id = ll_id;
+		lll->hdt.tx_len[cnt - 1U] = len;
+
+		link = link_next;
+		tx = tx_next;
+		total = total_next;
+		off = off_next + len;
+
+		sum += len;
+		if (len != 0U) {
+			pz_len += len + PDU_HDT_CRC_SIZE;
+		}
+		cnt++;
+	}
+
+	/* More Data when payloads remain to be transmitted */
+	if (cnt > 1U) {
+		hdr->md_cie = ((off < total) || (link->next != lll->memq_tx.tail) ||
+			       FORCE_MD_CNT_GET()) ? 1U : 0U;
+	}
+
+	return cnt;
+}
+
+static void hdt_tx_ack(struct lll_conn *lll, uint8_t len)
+{
+	struct node_tx *tx;
+	memq_link_t *link;
+	uint8_t offset;
+
+	link = memq_peek(lll->memq_tx.head, lll->memq_tx.tail, (void **)&tx);
+	LL_ASSERT_DBG(link != NULL);
+	if (link == NULL) {
+		return;
+	}
+
+	/* PDU header of a Tx node not yet at the head is not modified */
+	if (lll->packet_tx_head_len == 0U) {
+		lll->packet_tx_head_len = ((struct pdu_data *)tx->pdu)->len;
+	}
+
+	offset = lll->packet_tx_head_offset + len;
+	if (offset < lll->packet_tx_head_len) {
+		lll->packet_tx_head_offset = offset;
+
+		return;
+	}
+
+	LL_ASSERT_DBG(offset == lll->packet_tx_head_len);
+
+	lll->packet_tx_head_len = 0U;
+	lll->packet_tx_head_offset = 0U;
+
+	memq_dequeue(lll->memq_tx.tail, &lll->memq_tx.head, NULL);
+
+	/* TX node UPSTREAM, i.e. Tx node ack path */
+	link->next = tx->next;
+	tx->next = link;
+
+	hdt_tx_release[hdt_tx_release_cnt++] = tx;
+}
+
+static void hdt_rx_enqueue(struct lll_conn *lll)
+{
+	for (uint8_t i = 1U; i <= hdt_rx_extra; i++) {
+		const uint8_t k = hdt_rx_k + i;
+		const struct radio_hdt_pl *pl = &hdt_rx_hdr.pl[k];
+		struct node_rx_pdu *node_rx;
+		struct pdu_data *pdu;
+
+		/* Empty payloads are not enqueued */
+		if (pl->len == 0U) {
+			continue;
+		}
+
+		node_rx = ull_pdu_rx_alloc_peek(1);
+		LL_ASSERT_DBG(node_rx != NULL);
+
+		pdu = (void *)node_rx->pdu;
+		radio_hdt_rx_payload_copy(&hdt_rx_hdr, k, pdu->lldata);
+		pdu->ll_id = pl->ll_id;
+		pdu->md = hdt_rx_hdr.md_cie;
+		pdu->len = pl->len;
+
+		ull_pdu_rx_alloc();
+
+		node_rx->hdr.type = NODE_RX_TYPE_DC_PDU;
+		node_rx->hdr.handle = lll->handle;
+
+		ull_rx_put(node_rx->hdr.link, node_rx);
+	}
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RX)
 static inline bool create_iq_report(struct lll_conn *lll, uint8_t rssi_ready, uint8_t packet_status)

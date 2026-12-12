@@ -201,6 +201,12 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 		cig->lll.handle = LLL_HANDLE_INVALID;
 		cig->lll.role = acl->lll.role;
 		cig->lll.resume_cis = LLL_HANDLE_INVALID;
+#if defined(CONFIG_BT_CTLR_CENTRAL_ISO_SLOT_WINDOW_JITTER) || \
+	defined(CONFIG_BT_CTLR_PERIPHERAL_ISO_SLOT_WINDOW_JITTER)
+		cig->lll.cis_handle_resume = LLL_HANDLE_INVALID;
+#endif /* CONFIG_BT_CTLR_CENTRAL_ISO_SLOT_WINDOW_JITTER ||
+	* CONFIG_BT_CTLR_PERIPHERAL_ISO_SLOT_WINDOW_JITTER
+	*/
 
 		/* Calculate CIG default maximum window widening. NOTE: This calculation
 		 * does not take into account that leading CIS with NSE>=3 must reduce
@@ -282,6 +288,27 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 	cis->lll.tx.ft = req->p_ft;
 	cis->lll.tx.max_pdu = sys_le16_to_cpu(req->p_max_pdu);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (req->c_phy == PHY_HDT) {
+		/* LL_CIS_REQ [v2] is validated before the CIS is acquired, the
+		 * highest rate in each direction is used.
+		 */
+		const struct pdu_data_llctrl_cis_req_v2 *req2 = (const void *)req;
+		const uint16_t rates_c_to_p = sys_le16_to_cpu(req2->rates_c_to_p);
+		const uint16_t rates_p_to_c = sys_le16_to_cpu(req2->rates_p_to_c);
+		const uint8_t rx_ri = ull_conn_hdt_ri_get(rates_c_to_p & PDU_HDT_RATE_MASK);
+		const uint8_t tx_ri = ull_conn_hdt_ri_get(rates_p_to_c & PDU_HDT_RATE_MASK);
+
+		cis->lll.hdt.ri = tx_ri;
+		cis->lll.hdt.ri_rx = rx_ri;
+
+		/* Payload Window Sizes validated with the LL_CIS_REQ [v2] */
+		cis->lll.hdt.win_rx = (req2->pws_mic & PDU_CIS_REQ_PWS_C_TO_P_MASK) + 1U;
+		cis->lll.hdt.win_tx = ((req2->pws_mic >> PDU_CIS_REQ_PWS_P_TO_C_POS) &
+				       PDU_CIS_REQ_PWS_P_TO_C_MASK) + 1U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!cis->lll.link_tx_free) {
 		cis->lll.link_tx_free = &cis->lll.link_tx;
 	}
@@ -296,7 +323,7 @@ uint8_t ull_peripheral_iso_acquire(struct ll_conn *acl,
 	return 0;
 }
 
-uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind,
+uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind, uint8_t pca_h,
 				 uint8_t cig_id, uint16_t cis_handle,
 				 uint16_t *conn_event_count)
 {
@@ -339,6 +366,16 @@ uint8_t ull_peripheral_iso_setup(struct pdu_data_llctrl_cis_ind *ind,
 	cis->sync_delay = sys_get_le24(ind->cis_sync_delay);
 	cis->offset = cis_offset;
 	memcpy(cis->lll.access_addr, ind->aa, sizeof(ind->aa));
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* HPA is the Access Address extended by PCA-H from LL_CIS_IND [v2] */
+	memcpy(cis->lll.hdt.hpa, ind->aa, sizeof(ind->aa));
+	cis->lll.hdt.hpa[PDU_HPA_SIZE - 1U] = pca_h;
+	cis->lll.hdt.sn = 0U;
+	cis->lll.hdt.nesn = 0U;
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+	ARG_UNUSED(pca_h);
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 	/* Calculate and set cig->c_latency if not yet set */
 	if (cig->c_latency == 0U && cis->lll.rx.max_pdu != 0U) /* not yet set */ {

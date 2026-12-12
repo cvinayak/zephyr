@@ -30,6 +30,11 @@ enum llcp_proc {
 	PROC_CIS_TERMINATE,
 	PROC_SCA_UPDATE,
 	PROC_PERIODIC_SYNC,
+	PROC_FRAME_SPACE,
+	PROC_SUBRATE_UPDATE,
+	PROC_CONN_RATE,
+	PROC_FEATURE_PAGE_EXCHANGE,
+	PROC_HDT_CONFIG,
 	/* A helper enum entry, to use in pause procedure context */
 	PROC_NONE = 0x0,
 };
@@ -48,6 +53,7 @@ enum llcp_tx_q_pause_data_mask {
 	LLCP_TX_QUEUE_PAUSE_DATA_DATA_LENGTH = 0x04,
 	LLCP_TX_QUEUE_PAUSE_DATA_TERMINATE = 0x08,
 	LLCP_TX_QUEUE_PAUSE_DATA_CONN_UPD = 0x10,
+	LLCP_TX_QUEUE_PAUSE_DATA_CONN_RATE = 0x20,
 };
 
 #if ((CONFIG_BT_CTLR_LLCP_COMMON_TX_CTRL_BUF_NUM <\
@@ -204,8 +210,8 @@ struct proc_ctx {
 #if defined(CONFIG_BT_CTLR_PHY)
 		/* PHY Update */
 		struct {
-			uint8_t tx:3;
-			uint8_t rx:3;
+			uint8_t tx:5;
+			uint8_t rx:5;
 			uint8_t flags:1;
 			uint8_t host_initiated:1;
 			uint8_t ntf_pu:1;
@@ -217,14 +223,30 @@ struct proc_ctx {
 			uint16_t instant;
 			uint8_t c_to_p_phy;
 			uint8_t p_to_c_phy;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint8_t hpa_present:1;
+			uint8_t hpa[PDU_HPA_SIZE];
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		} pu;
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 		struct {
 			uint8_t ntf_dle;
+			/* PHY_S, the data length set the procedure applies to */
+			uint8_t phy_s;
 		} dle;
 #endif
+		/* Frame Space Update */
+		struct {
+			uint16_t fsu_min;
+			uint16_t fsu_max;
+			uint16_t fsu;
+			uint16_t spacing_type;
+			uint8_t phys;
+			uint8_t error;
+			bool ntf_fsu;
+		} fsu;
 
 		/* Connection Update & Connection Parameter Request */
 		struct {
@@ -286,6 +308,13 @@ struct proc_ctx {
 #if defined(CONFIG_BT_PERIPHERAL)
 			uint32_t host_request_to;
 #endif /* defined(CONFIG_BT_PERIPHERAL) */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint8_t  pca_h;
+			/* LE HDT PHY rates allowed in both directions */
+			uint8_t  rates;
+			/* Payload Window Size fields of LL_CIS_REQ [v2] */
+			uint8_t  pws;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #if defined(CONFIG_BT_CTLR_CENTRAL_ISO)
 			uint32_t cig_sync_delay;
 			uint32_t cis_sync_delay;
@@ -305,6 +334,9 @@ struct proc_ctx {
 			uint8_t  c_ft;
 			uint8_t  p_ft;
 			uint8_t  aa[4];
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+			uint32_t se_length;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* defined(CONFIG_BT_CTLR_CENTRAL_ISO) */
 		} cis_create;
 
@@ -319,6 +351,23 @@ struct proc_ctx {
 			uint8_t error_code;
 		} sca_update;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+		/* Feature Page Exchange */
+		struct {
+			uint8_t page;
+			uint8_t host_initiated:1;
+		} fpe;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		/* HDT Configuration Exchange, local receive capabilities */
+		struct {
+			uint16_t acl_rx_rates;
+			uint16_t max_acl_rx_octets;
+			uint8_t window_sizes;
+		} hdt_cfg;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER) || defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 		struct {
@@ -344,6 +393,47 @@ struct proc_ctx {
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER */
 		} periodic_sync;
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER || CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER */
+
+		/* Connection Subrate Update / Request Procedure */
+		struct {
+			uint8_t  error;
+			/* Requested parameters (from LL_SUBRATE_REQ / HCI) */
+			uint16_t subrate_factor_min;
+			uint16_t subrate_factor_max;
+			uint16_t max_latency;
+			uint16_t continuation_number;
+			uint16_t timeout;
+			/* Negotiated parameters (sent/received in LL_SUBRATE_IND) */
+			uint16_t subrate_factor;
+			uint16_t subrate_base_event;
+			uint16_t latency;
+		} subrate;
+
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+		/* Connection Rate Request / Update Procedure, intervals, periodicity and offsets
+		 * in 125 us units, timeout in 10 ms units.
+		 */
+		struct {
+			uint8_t  error;
+			/* Requested parameters (from LL_CONNECTION_RATE_REQ / HCI) */
+			uint16_t interval_min;
+			uint16_t interval_max;
+			uint16_t subrate_factor_min;
+			uint16_t subrate_factor_max;
+			uint16_t max_latency;
+			uint16_t preferred_periodicity;
+			uint16_t reference_conn_event_count;
+			uint16_t offsets[4];
+			/* Selected parameters (sent/received in LL_CONNECTION_RATE_IND) */
+			uint16_t win_offset;
+			uint16_t interval;
+			uint16_t instant;
+			uint16_t subrate_factor;
+			uint16_t latency;
+			uint16_t continuation_number;
+			uint16_t timeout;
+		} conn_rate;
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 	} data;
 
 	struct {
@@ -370,6 +460,25 @@ enum proc_incompat {
 
 /* Invalid LL Control PDU Opcode */
 #define ULL_LLCP_INVALID_OPCODE (0xFFU)
+
+/* Number of connection events between the connection event in which an LL Control PDU with an
+ * instant is enqueued and the instant. Connection intervals shorter than the legacy minimum
+ * connection interval use as many connection events as needed to provide the same time as the
+ * delta at the legacy minimum connection interval, for the PDU to be transmitted after the data
+ * PDUs already enqueued, which may span many short connection intervals, acknowledged and
+ * processed by the peer before the instant.
+ */
+static inline uint16_t llcp_instant_delta_get(const struct lll_conn *lll, uint16_t delta)
+{
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	return MAX(delta, DIV_ROUND_UP((uint32_t)delta * CONN_INT_MIN_US,
+				       lll_conn_interval_us(lll)));
+#else /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+	ARG_UNUSED(lll);
+
+	return delta;
+#endif /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+}
 
 static inline bool is_instant_passed(uint16_t instant, uint16_t event_count)
 {
@@ -718,6 +827,42 @@ void llcp_pdu_encode_conn_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 void llcp_pdu_decode_conn_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
 
 /*
+ * Connection Subrating Procedure Helper
+ */
+void llcp_pdu_encode_subrate_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_subrate_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_encode_subrate_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_subrate_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
+
+void llcp_lp_subrate_init_proc(struct proc_ctx *ctx);
+void llcp_lp_subrate_run(struct ll_conn *conn, struct proc_ctx *ctx, void *param);
+void llcp_lp_subrate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_rx_pdu *rx);
+void llcp_lp_subrate_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, struct node_tx *tx);
+
+void llcp_rp_subrate_init_proc(struct proc_ctx *ctx);
+void llcp_rp_subrate_run(struct ll_conn *conn, struct proc_ctx *ctx, void *param);
+void llcp_rp_subrate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_rx_pdu *rx);
+void llcp_rp_subrate_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, struct node_tx *tx);
+
+/*
+ * Connection Rate Procedure Helper
+ */
+void llcp_pdu_encode_conn_rate_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_conn_rate_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_encode_conn_rate_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_conn_rate_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
+
+void llcp_lp_conn_rate_init_proc(struct proc_ctx *ctx);
+void llcp_lp_conn_rate_run(struct ll_conn *conn, struct proc_ctx *ctx, void *param);
+void llcp_lp_conn_rate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_rx_pdu *rx);
+void llcp_lp_conn_rate_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, struct node_tx *tx);
+
+void llcp_rp_conn_rate_init_proc(struct proc_ctx *ctx);
+void llcp_rp_conn_rate_run(struct ll_conn *conn, struct proc_ctx *ctx, void *param);
+void llcp_rp_conn_rate_rx(struct ll_conn *conn, struct proc_ctx *ctx, struct node_rx_pdu *rx);
+void llcp_rp_conn_rate_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, struct node_tx *tx);
+
+/*
  * Remote Channel Map Update Procedure Helper
  */
 void llcp_pdu_encode_chan_map_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu);
@@ -731,14 +876,28 @@ bool llcp_rp_chmu_awaiting_instant(struct proc_ctx *ctx);
 /*
  * Data Length Update Procedure Helper
  */
-void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu);
-void llcp_ntf_encode_length_change(struct ll_conn *conn,
-					struct pdu_data *pdu);
+void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+uint8_t llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu);
+void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
+void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s);
 
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+
+/*
+ * Frame Space Update Procedure Helper
+ */
+#define LLCP_FSU_PHYS_SUPPORTED (PHY_1M | PHY_2M)
+#define LLCP_FSU_SPACING_TYPE_SUPPORTED \
+	(T_IFS_ACL_CP | T_IFS_ACL_PC | (IS_ENABLED(CONFIG_BT_CTLR_CONN_ISO) ? T_IFS_CIS : 0U))
+
+uint8_t llcp_fsu_validate(uint16_t fsu_min, uint16_t fsu_max, uint8_t phys,
+			  uint16_t spacing_type);
+void llcp_pdu_encode_fsu_req(const struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_encode_fsu_rsp(const struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_fsu_req(struct proc_ctx *ctx, const struct pdu_data *pdu);
+void llcp_pdu_decode_fsu_rsp(struct proc_ctx *ctx, const struct pdu_data *pdu);
+void llcp_ntf_encode_fsu_change(const struct proc_ctx *ctx, struct pdu_data *pdu);
 
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 /*
@@ -750,6 +909,29 @@ void llcp_pdu_decode_clock_accuracy_req(struct proc_ctx *ctx, struct pdu_data *p
 void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *pdu);
 
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+/*
+ * Feature Page Exchange Procedure Helper
+ */
+void llcp_pdu_encode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_encode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu);
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * HDT Configuration Exchange Procedure Helper
+ */
+void llcp_pdu_encode_hdt_config_req(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_encode_hdt_config_rsp(struct proc_ctx *ctx, struct pdu_data *pdu);
+void llcp_pdu_decode_hdt_config(struct ll_conn *conn, struct pdu_data *pdu);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 /*

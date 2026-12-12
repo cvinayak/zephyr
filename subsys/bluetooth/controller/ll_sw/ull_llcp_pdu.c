@@ -477,6 +477,17 @@ void llcp_pdu_decode_phy_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	ctx->data.pu.instant = sys_le16_to_cpu(pdu->llctrl.phy_upd_ind.instant);
 	ctx->data.pu.c_to_p_phy = pdu->llctrl.phy_upd_ind.c_to_p_phy;
 	ctx->data.pu.p_to_c_phy = pdu->llctrl.phy_upd_ind.p_to_c_phy;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Address field is present in [v2] of the PDU */
+	if (pdu->len >= PDU_DATA_LLCTRL_LEN(phy_upd_ind_v2)) {
+		ctx->data.pu.hpa_present = 1U;
+		(void)memcpy(ctx->data.pu.hpa, pdu->llctrl.phy_upd_ind_v2.addr,
+			     sizeof(ctx->data.pu.hpa));
+	} else {
+		ctx->data.pu.hpa_present = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_PERIPHERAL */
 
@@ -489,6 +500,19 @@ void llcp_pdu_encode_phy_update_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	pdu->llctrl.phy_upd_ind.instant = sys_cpu_to_le16(ctx->data.pu.instant);
 	pdu->llctrl.phy_upd_ind.c_to_p_phy = ctx->data.pu.c_to_p_phy;
 	pdu->llctrl.phy_upd_ind.p_to_c_phy = ctx->data.pu.p_to_c_phy;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Use [v2] of the PDU to include the Address field when changing to
+	 * the LE HDT PHY, Refresh and MIC_Length are 0 as encryption is not
+	 * supported on the LE HDT PHY.
+	 */
+	if (ctx->data.pu.hpa_present != 0U) {
+		pdu->len = PDU_DATA_LLCTRL_LEN(phy_upd_ind_v2);
+		(void)memcpy(pdu->llctrl.phy_upd_ind_v2.addr, ctx->data.pu.hpa,
+			     sizeof(pdu->llctrl.phy_upd_ind_v2.addr));
+		pdu->llctrl.phy_upd_ind_v2.flags = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 void llcp_pdu_decode_phy_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
 {
@@ -628,7 +652,8 @@ void llcp_pdu_decode_chan_map_update_ind(struct proc_ctx *ctx, struct pdu_data *
 static void encode_length_req_rsp_common(struct pdu_data *pdu,
 					 struct pdu_data_llctrl_length_req_rsp_common *p,
 					 const uint8_t opcode,
-					 const struct data_pdu_length *dle)
+					 const struct data_pdu_length *dle,
+					 const uint8_t phy_s)
 {
 	pdu->ll_id = PDU_DATA_LLID_CTRL;
 	/* The '+ 1U' is to count in opcode octet, the first member of struct pdu_data_llctrl */
@@ -638,30 +663,59 @@ static void encode_length_req_rsp_common(struct pdu_data *pdu,
 	p->max_tx_octets = sys_cpu_to_le16(dle->max_tx_octets);
 	p->max_rx_time = sys_cpu_to_le16(dle->max_rx_time);
 	p->max_tx_time = sys_cpu_to_le16(dle->max_tx_time);
+
+	/* PHY_S is only included for the LE HDT PHY data length set, the PDU without
+	 * PHY_S applies to the GFSK PHYs.
+	 */
+	if (phy_s != PDU_LENGTH_PHY_S_GFSK) {
+		struct pdu_data_llctrl_length_req_rsp_v2 *p_v2 = (void *)p;
+
+		pdu->len = sizeof(struct pdu_data_llctrl_length_req_rsp_v2) + 1U;
+		p_v2->phy_s = phy_s;
+	}
 }
 
-void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
+static struct data_pdu_length *dle_local_get(struct ll_conn *conn, const uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return &conn->lll.dle_hdt.local;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return &conn->lll.dle.local;
+}
+
+void llcp_pdu_encode_length_req(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_REQ,
-		&conn->lll.dle.local);
+		dle_local_get(conn, phy_s), phy_s);
 }
 
-void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_pdu_encode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_RSP,
-		&conn->lll.dle.local);
+		dle_local_get(conn, phy_s), phy_s);
 }
 
-void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_ntf_encode_length_change(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
+	const struct data_pdu_length *eff = &conn->lll.dle.eff;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		eff = &conn->lll.dle_hdt.eff;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	encode_length_req_rsp_common(pdu,
 		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp,
 		PDU_DATA_LLCTRL_TYPE_LENGTH_RSP,
-		&conn->lll.dle.eff);
+		eff, phy_s);
 }
 
 static bool dle_remote_valid(const struct data_pdu_length *remote)
@@ -700,8 +754,20 @@ static bool dle_remote_valid(const struct data_pdu_length *remote)
 
 	return true;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static bool dle_hdt_remote_valid(const struct data_pdu_length *remote)
+{
+	return IN_RANGE(remote->max_rx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) &&
+	       IN_RANGE(remote->max_tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) &&
+	       IN_RANGE(remote->max_rx_time, PDU_HDT_DLE_TIME_MIN, PDU_HDT_DLE_TIME_MAX) &&
+	       IN_RANGE(remote->max_tx_time, PDU_HDT_DLE_TIME_MIN, PDU_HDT_DLE_TIME_MAX);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void decode_length_req_rsp_common(struct ll_conn *conn,
-					 struct pdu_data_llctrl_length_req_rsp_common *p)
+					 struct pdu_data_llctrl_length_req_rsp_common *p,
+					 const uint8_t phy_s)
 {
 	struct data_pdu_length remote;
 
@@ -710,6 +776,16 @@ static void decode_length_req_rsp_common(struct ll_conn *conn,
 	remote.max_rx_time = sys_le16_to_cpu(p->max_rx_time);
 	remote.max_tx_time = sys_le16_to_cpu(p->max_tx_time);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		if (dle_hdt_remote_valid(&remote)) {
+			conn->lll.dle_hdt.remote = remote;
+		}
+
+		return;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	if (!dle_remote_valid(&remote)) {
 		return;
 	}
@@ -717,18 +793,112 @@ static void decode_length_req_rsp_common(struct ll_conn *conn,
 	conn->lll.dle.remote = remote;
 }
 
-void llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
+uint8_t llcp_pdu_decode_length_req(struct ll_conn *conn, struct pdu_data *pdu)
 {
+	uint8_t phy_s = PDU_LENGTH_PHY_S_GFSK;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* PHY_S is present in LL_LENGTH_REQ [v2], values other than LE HDT PHY are
+	 * either GFSK or reserved, use the GFSK data length set for these.
+	 */
+	if ((pdu->len >= (sizeof(struct pdu_data_llctrl_length_req_rsp_v2) + 1U)) &&
+	    (((struct pdu_data_llctrl_length_req_rsp_v2 *)&pdu->llctrl.length_req)->phy_s ==
+	     PDU_LENGTH_PHY_S_HDT)) {
+		phy_s = PDU_LENGTH_PHY_S_HDT;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	decode_length_req_rsp_common(conn,
-		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req);
+		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_req, phy_s);
+
+	return phy_s;
 }
 
-void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu)
+void llcp_pdu_decode_length_rsp(struct ll_conn *conn, struct pdu_data *pdu, uint8_t phy_s)
 {
+	/* PHY_S in the LL_LENGTH_RSP is ignored, the response applies to the data length
+	 * set of the request.
+	 */
 	decode_length_req_rsp_common(conn,
-		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp);
+		(struct pdu_data_llctrl_length_req_rsp_common *)&pdu->llctrl.length_rsp, phy_s);
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+/*
+ * Frame Space Update Procedure Helper
+ */
+void llcp_pdu_encode_fsu_req(const struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_fsu_req *p;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(fsu_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ;
+
+	p = &pdu->llctrl.fsu_req;
+	p->fsu_min = sys_cpu_to_le16(ctx->data.fsu.fsu_min);
+	p->fsu_max = sys_cpu_to_le16(ctx->data.fsu.fsu_max);
+	p->phys = ctx->data.fsu.phys;
+	p->spacing_type = sys_cpu_to_le16(ctx->data.fsu.spacing_type);
+}
+
+void llcp_pdu_encode_fsu_rsp(const struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_fsu_rsp *p;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(fsu_rsp);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP;
+
+	p = &pdu->llctrl.fsu_rsp;
+	p->fsu = sys_cpu_to_le16(ctx->data.fsu.fsu);
+	p->phys = ctx->data.fsu.phys;
+	p->spacing_type = sys_cpu_to_le16(ctx->data.fsu.spacing_type);
+}
+
+void llcp_pdu_decode_fsu_req(struct proc_ctx *ctx, const struct pdu_data *pdu)
+{
+	const struct pdu_data_llctrl_fsu_req *p = &pdu->llctrl.fsu_req;
+
+	ctx->data.fsu.fsu_min = sys_le16_to_cpu(p->fsu_min);
+	ctx->data.fsu.fsu_max = sys_le16_to_cpu(p->fsu_max);
+	/* Ignore RFU bits */
+	ctx->data.fsu.phys = p->phys & FSU_PHYS_MASK;
+	ctx->data.fsu.spacing_type = sys_le16_to_cpu(p->spacing_type) & T_SPACING_TYPE_MASK;
+}
+
+void llcp_pdu_decode_fsu_rsp(struct proc_ctx *ctx, const struct pdu_data *pdu)
+{
+	const struct pdu_data_llctrl_fsu_rsp *p = &pdu->llctrl.fsu_rsp;
+
+	ctx->data.fsu.fsu = sys_le16_to_cpu(p->fsu);
+	/* Frame space applies only to the requested PHYs and spacing types */
+	ctx->data.fsu.phys &= p->phys;
+	ctx->data.fsu.spacing_type &= sys_le16_to_cpu(p->spacing_type);
+}
+
+void llcp_ntf_encode_fsu_change(const struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	if (ctx->tx_opcode == PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ) {
+		/* Locally initiated, notify as LL_FRAME_SPACE_RSP */
+		llcp_pdu_encode_fsu_rsp(ctx, pdu);
+	} else {
+		/* Peer initiated, notify as LL_FRAME_SPACE_REQ with the selected frame space */
+		struct pdu_data_llctrl_fsu_req *p;
+
+		pdu->ll_id = PDU_DATA_LLID_CTRL;
+		pdu->len = PDU_DATA_LLCTRL_LEN(fsu_req);
+		pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ;
+
+		p = &pdu->llctrl.fsu_req;
+		p->fsu_min = sys_cpu_to_le16(ctx->data.fsu.fsu);
+		p->fsu_max = sys_cpu_to_le16(ctx->data.fsu.fsu);
+		p->phys = ctx->data.fsu.phys;
+		p->spacing_type = sys_cpu_to_le16(ctx->data.fsu.spacing_type);
+	}
+}
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 /*
@@ -824,6 +994,14 @@ void llcp_pdu_decode_cis_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 {
 	ctx->data.cis_create.conn_event_count =
 		sys_le16_to_cpu(pdu->llctrl.cis_ind.conn_event_count);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* PCA-H is present in LL_CIS_IND [v2] */
+	if (pdu->len >= PDU_DATA_LLCTRL_LEN(cis_ind_v2)) {
+		ctx->data.cis_create.pca_h = pdu->llctrl.cis_ind_v2.pca_h;
+	} else {
+		ctx->data.cis_create.pca_h = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	/* The remainder of the cis ind is decoded by ull_peripheral_iso_setup, so
 	 * no need to do it here too
 	 */
@@ -882,6 +1060,25 @@ void llcp_pdu_encode_cis_req(struct proc_ctx *ctx, struct pdu_data *pdu)
 				  (ctx->data.cis_create.framed << 7);
 	p->p_max_sdu[0] = ctx->data.cis_create.p_max_sdu & 0xFF;
 	p->p_max_sdu[1] = (ctx->data.cis_create.p_max_sdu >> 8) & 0x0F;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LL_CIS_REQ [v2] is used when the CIS is on the LE HDT PHY */
+	if (ctx->data.cis_create.c_phy == PHY_HDT) {
+		struct pdu_data_llctrl_cis_req_v2 *p2 = &pdu->llctrl.cis_req_v2;
+
+		pdu->len = PDU_DATA_LLCTRL_LEN(cis_req_v2);
+
+		/* Same rates in both directions, the Payload Window Sizes, no
+		 * Packet Configuration and no MIC.
+		 */
+		p2->rates_c_to_p = sys_cpu_to_le16(ctx->data.cis_create.rates);
+		p2->rates_p_to_c = sys_cpu_to_le16(ctx->data.cis_create.rates);
+		p2->config_id = 0U;
+		p2->tl_group_id = 0U;
+		p2->pws_mic = ctx->data.cis_create.pws;
+		sys_put_le24(ctx->data.cis_create.se_length, p2->se_length);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 
 void llcp_pdu_decode_cis_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
@@ -933,6 +1130,14 @@ void llcp_pdu_encode_cis_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
 	sys_put_le24(ctx->data.cis_create.cis_sync_delay, p->cis_sync_delay);
 
 	p->conn_event_count = sys_cpu_to_le16(ctx->data.cis_create.conn_event_count);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* LL_CIS_IND [v2] is used when the CIS is on the LE HDT PHY */
+	if (ctx->data.cis_create.c_phy == PHY_HDT) {
+		pdu->len = PDU_DATA_LLCTRL_LEN(cis_ind_v2);
+		pdu->llctrl.cis_ind_v2.pca_h = ctx->data.cis_create.pca_h;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 }
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO */
 
@@ -999,6 +1204,120 @@ void llcp_pdu_decode_clock_accuracy_rsp(struct proc_ctx *ctx, struct pdu_data *p
 	ctx->data.sca_update.sca = p->sca;
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+/*
+ * Feature Page Exchange Procedure Helpers
+ */
+static void feature_ext_encode(uint8_t page, uint8_t *max_page, uint8_t *page_out,
+			       uint8_t *features)
+{
+	*max_page = LL_FEAT_MAX_PAGE;
+	*page_out = page;
+
+	(void)memset(features, 0x00, PDU_FEATURE_PAGE_SIZE);
+	if (page == 1U) {
+		sys_put_le64(ll_feat_ext_get() | LL_FEAT_PAGE1, features);
+	}
+}
+
+static void feature_ext_decode(struct ll_conn *conn, uint8_t max_page, uint8_t page,
+			       const uint8_t *features)
+{
+	conn->llcp.fpe.max_page = max_page;
+
+	if (page == 1U) {
+		conn->llcp.fpe.features_peer = sys_get_le64(features);
+		conn->llcp.fpe.valid = 1U;
+	}
+}
+
+void llcp_pdu_encode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_req *p = &pdu->llctrl.feature_ext_req;
+
+	ARG_UNUSED(conn);
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(feature_ext_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ;
+	feature_ext_encode(ctx->data.fpe.page, &p->max_page, &p->page, p->features);
+}
+
+void llcp_pdu_encode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_rsp *p = &pdu->llctrl.feature_ext_rsp;
+
+	ARG_UNUSED(conn);
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(feature_ext_rsp);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
+	feature_ext_encode(ctx->data.fpe.page, &p->max_page, &p->page, p->features);
+}
+
+void llcp_pdu_decode_feature_ext_req(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_req *p = &pdu->llctrl.feature_ext_req;
+
+	ctx->data.fpe.page = p->page;
+	feature_ext_decode(conn, p->max_page, p->page, p->features);
+}
+
+void llcp_pdu_decode_feature_ext_rsp(struct ll_conn *conn, struct proc_ctx *ctx,
+				     struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_feature_ext_rsp *p = &pdu->llctrl.feature_ext_rsp;
+
+	/* Response for a different page than requested is ignored */
+	if (p->page == ctx->data.fpe.page) {
+		feature_ext_decode(conn, p->max_page, p->page, p->features);
+	}
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/*
+ * HDT Configuration Exchange Procedure Helper
+ */
+void llcp_pdu_encode_hdt_config_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_req *p = &pdu->llctrl.hdt_config_req;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(hdt_config_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ;
+	p->window_sizes = ctx->data.hdt_cfg.window_sizes;
+	p->acl_rx_rates = sys_cpu_to_le16(ctx->data.hdt_cfg.acl_rx_rates);
+	p->max_acl_rx_octets = sys_cpu_to_le16(ctx->data.hdt_cfg.max_acl_rx_octets);
+}
+
+void llcp_pdu_encode_hdt_config_rsp(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_rsp *p = &pdu->llctrl.hdt_config_rsp;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(hdt_config_rsp);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP;
+	p->window_sizes = ctx->data.hdt_cfg.window_sizes;
+	p->acl_rx_rates = sys_cpu_to_le16(ctx->data.hdt_cfg.acl_rx_rates);
+	p->max_acl_rx_octets = sys_cpu_to_le16(ctx->data.hdt_cfg.max_acl_rx_octets);
+}
+
+/* LL_HDT_CONFIG_REQ and LL_HDT_CONFIG_RSP have the same fields */
+void llcp_pdu_decode_hdt_config(struct ll_conn *conn, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_hdt_config_req *p = &pdu->llctrl.hdt_config_req;
+
+	conn->llcp.hdt_cfg.window_sizes = p->window_sizes;
+	conn->llcp.hdt_cfg.acl_rx_rates = sys_le16_to_cpu(p->acl_rx_rates);
+	conn->llcp.hdt_cfg.max_acl_rx_octets = sys_le16_to_cpu(p->max_acl_rx_octets);
+	conn->llcp.hdt_cfg.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 /*
  * Periodic Adv Sync Transfer Procedure Helpers
@@ -1072,3 +1391,133 @@ void llcp_pdu_decode_periodic_sync_ind(struct proc_ctx *ctx, struct pdu_data *pd
 	ctx->data.periodic_sync.sync_conn_event_count = sys_le16_to_cpu(p->sync_conn_event_count);
 }
 #endif /* CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER */
+
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+void llcp_pdu_encode_subrate_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_subrate_req *p = &pdu->llctrl.subrate_req;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(subrate_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_SUBRATE_REQ;
+
+	p->subrate_factor_min = sys_cpu_to_le16(ctx->data.subrate.subrate_factor_min);
+	p->subrate_factor_max = sys_cpu_to_le16(ctx->data.subrate.subrate_factor_max);
+	p->max_latency = sys_cpu_to_le16(ctx->data.subrate.max_latency);
+	p->continuation_number = sys_cpu_to_le16(ctx->data.subrate.continuation_number);
+	p->timeout = sys_cpu_to_le16(ctx->data.subrate.timeout);
+}
+
+void llcp_pdu_decode_subrate_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_subrate_req *p = &pdu->llctrl.subrate_req;
+
+	ctx->data.subrate.subrate_factor_min = sys_le16_to_cpu(p->subrate_factor_min);
+	ctx->data.subrate.subrate_factor_max = sys_le16_to_cpu(p->subrate_factor_max);
+	ctx->data.subrate.max_latency = sys_le16_to_cpu(p->max_latency);
+	ctx->data.subrate.continuation_number = sys_le16_to_cpu(p->continuation_number);
+	ctx->data.subrate.timeout = sys_le16_to_cpu(p->timeout);
+}
+
+void llcp_pdu_encode_subrate_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_subrate_ind *p = &pdu->llctrl.subrate_ind;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(subrate_ind);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_SUBRATE_IND;
+
+	p->subrate_factor = sys_cpu_to_le16(ctx->data.subrate.subrate_factor);
+	p->subrate_base_event = sys_cpu_to_le16(ctx->data.subrate.subrate_base_event);
+	p->latency = sys_cpu_to_le16(ctx->data.subrate.latency);
+	p->continuation_number = sys_cpu_to_le16(ctx->data.subrate.continuation_number);
+	p->timeout = sys_cpu_to_le16(ctx->data.subrate.timeout);
+}
+
+void llcp_pdu_decode_subrate_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_subrate_ind *p = &pdu->llctrl.subrate_ind;
+
+	ctx->data.subrate.subrate_factor = sys_le16_to_cpu(p->subrate_factor);
+	ctx->data.subrate.subrate_base_event = sys_le16_to_cpu(p->subrate_base_event);
+	ctx->data.subrate.latency = sys_le16_to_cpu(p->latency);
+	ctx->data.subrate.continuation_number = sys_le16_to_cpu(p->continuation_number);
+	ctx->data.subrate.timeout = sys_le16_to_cpu(p->timeout);
+}
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+void llcp_pdu_encode_conn_rate_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_conn_rate_req *p = &pdu->llctrl.conn_rate_req;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(conn_rate_req);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_CONN_RATE_REQ;
+
+	p->interval_min = sys_cpu_to_le16(ctx->data.conn_rate.interval_min);
+	p->interval_max = sys_cpu_to_le16(ctx->data.conn_rate.interval_max);
+	p->subrate_factor_min = sys_cpu_to_le16(ctx->data.conn_rate.subrate_factor_min);
+	p->subrate_factor_max = sys_cpu_to_le16(ctx->data.conn_rate.subrate_factor_max);
+	p->max_latency = sys_cpu_to_le16(ctx->data.conn_rate.max_latency);
+	p->continuation_number = sys_cpu_to_le16(ctx->data.conn_rate.continuation_number);
+	p->timeout = sys_cpu_to_le16(ctx->data.conn_rate.timeout);
+	p->preferred_periodicity = sys_cpu_to_le16(ctx->data.conn_rate.preferred_periodicity);
+	p->reference_conn_event_count =
+		sys_cpu_to_le16(ctx->data.conn_rate.reference_conn_event_count);
+	p->offset0 = sys_cpu_to_le16(ctx->data.conn_rate.offsets[0]);
+	p->offset1 = sys_cpu_to_le16(ctx->data.conn_rate.offsets[1]);
+	p->offset2 = sys_cpu_to_le16(ctx->data.conn_rate.offsets[2]);
+	p->offset3 = sys_cpu_to_le16(ctx->data.conn_rate.offsets[3]);
+}
+
+void llcp_pdu_decode_conn_rate_req(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_conn_rate_req *p = &pdu->llctrl.conn_rate_req;
+
+	ctx->data.conn_rate.interval_min = sys_le16_to_cpu(p->interval_min);
+	ctx->data.conn_rate.interval_max = sys_le16_to_cpu(p->interval_max);
+	ctx->data.conn_rate.subrate_factor_min = sys_le16_to_cpu(p->subrate_factor_min);
+	ctx->data.conn_rate.subrate_factor_max = sys_le16_to_cpu(p->subrate_factor_max);
+	ctx->data.conn_rate.max_latency = sys_le16_to_cpu(p->max_latency);
+	ctx->data.conn_rate.continuation_number = sys_le16_to_cpu(p->continuation_number);
+	ctx->data.conn_rate.timeout = sys_le16_to_cpu(p->timeout);
+	ctx->data.conn_rate.preferred_periodicity = sys_le16_to_cpu(p->preferred_periodicity);
+	ctx->data.conn_rate.reference_conn_event_count =
+		sys_le16_to_cpu(p->reference_conn_event_count);
+	ctx->data.conn_rate.offsets[0] = sys_le16_to_cpu(p->offset0);
+	ctx->data.conn_rate.offsets[1] = sys_le16_to_cpu(p->offset1);
+	ctx->data.conn_rate.offsets[2] = sys_le16_to_cpu(p->offset2);
+	ctx->data.conn_rate.offsets[3] = sys_le16_to_cpu(p->offset3);
+}
+
+void llcp_pdu_encode_conn_rate_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_conn_rate_ind *p = &pdu->llctrl.conn_rate_ind;
+
+	pdu->ll_id = PDU_DATA_LLID_CTRL;
+	pdu->len = PDU_DATA_LLCTRL_LEN(conn_rate_ind);
+	pdu->llctrl.opcode = PDU_DATA_LLCTRL_TYPE_CONN_RATE_IND;
+
+	p->win_offset = sys_cpu_to_le16(ctx->data.conn_rate.win_offset);
+	p->interval = sys_cpu_to_le16(ctx->data.conn_rate.interval);
+	p->instant = sys_cpu_to_le16(ctx->data.conn_rate.instant);
+	p->subrate_factor = sys_cpu_to_le16(ctx->data.conn_rate.subrate_factor);
+	p->latency = sys_cpu_to_le16(ctx->data.conn_rate.latency);
+	p->continuation_number = sys_cpu_to_le16(ctx->data.conn_rate.continuation_number);
+	p->timeout = sys_cpu_to_le16(ctx->data.conn_rate.timeout);
+}
+
+void llcp_pdu_decode_conn_rate_ind(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	struct pdu_data_llctrl_conn_rate_ind *p = &pdu->llctrl.conn_rate_ind;
+
+	ctx->data.conn_rate.win_offset = sys_le16_to_cpu(p->win_offset);
+	ctx->data.conn_rate.interval = sys_le16_to_cpu(p->interval);
+	ctx->data.conn_rate.instant = sys_le16_to_cpu(p->instant);
+	ctx->data.conn_rate.subrate_factor = sys_le16_to_cpu(p->subrate_factor);
+	ctx->data.conn_rate.latency = sys_le16_to_cpu(p->latency);
+	ctx->data.conn_rate.continuation_number = sys_le16_to_cpu(p->continuation_number);
+	ctx->data.conn_rate.timeout = sys_le16_to_cpu(p->timeout);
+}
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */

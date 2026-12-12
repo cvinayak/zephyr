@@ -152,6 +152,58 @@ static void llcp_cis_stop_by_id(uint8_t cig_id, uint8_t cis_id, uint8_t reason)
  * LLCP Local Procedure Common FSM
  */
 
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+static void lp_comm_fsu_rx_window_open(struct ll_conn *conn, const struct proc_ctx *ctx)
+{
+	uint16_t spacing_type_rx;
+	uint8_t phy_rx;
+
+#if defined(CONFIG_BT_CTLR_PHY)
+	phy_rx = conn->lll.phy_rx;
+#else /* !CONFIG_BT_CTLR_PHY */
+	phy_rx = PHY_1M;
+#endif /* !CONFIG_BT_CTLR_PHY */
+
+	if (IS_ENABLED(CONFIG_BT_CENTRAL) && (conn->lll.role == BT_HCI_ROLE_CENTRAL)) {
+		spacing_type_rx = T_IFS_ACL_CP;
+	} else {
+		spacing_type_rx = T_IFS_ACL_PC;
+	}
+
+	if (((ctx->data.fsu.phys & phy_rx) == 0U) ||
+	    ((ctx->data.fsu.spacing_type & spacing_type_rx) == 0U)) {
+		return;
+	}
+
+	/* The peer applies the selected frame space before it transmits the response, receive
+	 * with a window that covers the current and any frame space the peer can select, until
+	 * the procedure completes, see ull_fsu_tifs_set().
+	 */
+	conn->lll.tifs_rx_us = MIN(conn->lll.tifs_rx_us, ctx->data.fsu.fsu_min);
+	conn->lll.tifs_hcto_us = MAX(conn->lll.tifs_hcto_us, ctx->data.fsu.fsu_max);
+}
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+/* Local receive capabilities sent in LL_HDT_CONFIG_REQ and LL_HDT_CONFIG_RSP */
+static void hdt_cfg_local_get(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	uint16_t max_rx_octets;
+	uint8_t acl_rx_win;
+
+	/* Payloads per packet format 1 packet, an Rx buffer each */
+	acl_rx_win = MIN(PDU_HDT_ACL_RX_WIN_MAX, CONFIG_BT_CTLR_RX_BUFFERS);
+	ctx->data.hdt_cfg.window_sizes =
+		PDU_HDT_CFG_WIN_SIZES(acl_rx_win, ull_conn_hdt_cis_win_tx_get(conn),
+				      ull_conn_hdt_cis_win_rx_get(conn));
+	ctx->data.hdt_cfg.acl_rx_rates = ull_conn_hdt_rates_get(conn);
+
+	max_rx_octets = MIN(conn->lll.dle.local.max_rx_octets, PDU_HDT_EMU_PAYLOAD_SIZE_MAX);
+	ctx->data.hdt_cfg.max_acl_rx_octets = MIN(max_rx_octets * acl_rx_win,
+						  PDU_HDT_CFG_MAX_ACL_RX_OCTETS_MAX);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 {
 	struct node_tx *tx;
@@ -200,10 +252,17 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		llcp_pdu_encode_length_req(conn, pdu);
+		llcp_pdu_encode_length_req(conn, pdu, ctx->data.dle.phy_s);
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_LENGTH_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		llcp_pdu_encode_fsu_req(ctx, pdu);
+		lp_comm_fsu_rx_window_open(conn, ctx);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP;
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 	case PROC_CTE_REQ:
 		llcp_pdu_encode_cte_req(ctx, pdu);
@@ -216,6 +275,19 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_CLOCK_ACCURACY_RSP;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_pdu_encode_feature_ext_req(conn, ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP;
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		hdt_cfg_local_get(conn, ctx);
+		llcp_pdu_encode_hdt_config_req(ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -235,7 +307,7 @@ static void lp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		 * NOTE: As the supervision timeout is at most 32s the normal procedure response
 		 * timeout of 40s will never come into play for the ACL Termination procedure.
 		 */
-		const uint32_t conn_interval_us = conn->lll.interval * CONN_INT_UNIT_US;
+		const uint32_t conn_interval_us = lll_conn_interval_us(&conn->lll);
 		const uint16_t sto_reload = RADIO_CONN_EVENTS(
 			(conn->supervision_timeout * 10U * 1000U),
 			conn_interval_us);
@@ -273,10 +345,34 @@ static void lp_comm_ntf_version_ind(struct ll_conn *conn, struct proc_ctx *ctx,
 }
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+static bool lp_comm_dle_peer_supported(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (ctx->data.dle.phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return feature_peer_hdt(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return true;
+}
+
+static bool lp_comm_dle_remote_pending(struct ll_conn *conn, struct proc_ctx *ctx)
+{
+	struct proc_ctx *ctx_remote;
+
+	/* A remote procedure for the same data length set will respond with the local
+	 * values, the local procedure can piggy-back on its response.
+	 */
+	ctx_remote = llcp_rr_peek(conn);
+
+	return (ctx_remote != NULL) && (ctx_remote->proc == PROC_DATA_LENGTH_UPDATE) &&
+	       (ctx_remote->data.dle.phy_s == ctx->data.dle.phy_s);
+}
+
 static void lp_comm_ntf_length_change(struct ll_conn *conn, struct proc_ctx *ctx,
 				      struct pdu_data *pdu)
 {
-	llcp_ntf_encode_length_change(conn, pdu);
+	llcp_ntf_encode_length_change(conn, pdu, ctx->data.dle.phy_s);
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
@@ -371,6 +467,27 @@ static void lp_comm_complete_cte_req(struct ll_conn *conn, struct proc_ctx *ctx)
 }
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_REQ */
 
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+static void lp_comm_ntf_fsu(struct proc_ctx *ctx, struct pdu_data *pdu)
+{
+	switch (ctx->response_opcode) {
+	case PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP:
+		llcp_ntf_encode_fsu_change(ctx, pdu);
+		break;
+	case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+		llcp_ntf_encode_unknown_rsp(ctx, pdu);
+		break;
+	case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
+		llcp_ntf_encode_reject_ext_ind(ctx, pdu);
+		break;
+	default:
+		/* Unexpected PDU, should not get through, so ASSERT */
+		LL_ASSERT_DBG(0);
+		break;
+	}
+}
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+
 #if defined(CONFIG_BT_CTLR_SCA_UPDATE)
 static void lp_comm_ntf_sca(struct node_rx_pdu *ntf, struct proc_ctx *ctx, struct pdu_data *pdu)
 {
@@ -381,6 +498,24 @@ static void lp_comm_ntf_sca(struct node_rx_pdu *ntf, struct proc_ctx *ctx, struc
 	pdu_sca->sca = ctx->data.sca_update.sca;
 }
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+static void lp_comm_ntf_feature_all(struct ll_conn *conn, struct node_rx_pdu *ntf,
+				    struct pdu_data *pdu)
+{
+	struct node_rx_feat_all *feat_all = (struct node_rx_feat_all *)pdu;
+
+	ntf->hdr.type = NODE_RX_TYPE_READ_ALL_REMOTE_FEAT_COMPLETE;
+	if (conn->llcp.fex.valid != 0U) {
+		feat_all->status = BT_HCI_ERR_SUCCESS;
+	} else {
+		feat_all->status = BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+	feat_all->max_page = conn->llcp.fpe.max_page;
+	sys_put_le64(conn->llcp.fex.features_peer, feat_all->features_page0);
+	sys_put_le64(conn->llcp.fpe.features_peer, feat_all->features_page1);
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 static void lp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 {
@@ -413,6 +548,11 @@ static void lp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 		lp_comm_ntf_length_change(conn, ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		lp_comm_ntf_fsu(ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 	case PROC_CTE_REQ:
 		lp_comm_ntf_cte_req(conn, ctx, pdu);
@@ -423,6 +563,11 @@ static void lp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx)
 		lp_comm_ntf_sca(ntf, ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		lp_comm_ntf_feature_all(conn, ntf, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 	default:
 		LL_ASSERT_DBG(0);
 		break;
@@ -446,6 +591,26 @@ static void lp_comm_terminate_invalid_pdu(struct ll_conn *conn, struct proc_ctx 
 	llcp_lr_complete(conn);
 	ctx->state = LP_COMMON_STATE_IDLE;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static void lp_comm_hdt_cfg_default(struct ll_conn *conn)
+{
+	/* Default values, all mandatory rates and window size of 1 */
+	conn->llcp.hdt_cfg.window_sizes = 0U;
+	conn->llcp.hdt_cfg.acl_rx_rates = 0U;
+	conn->llcp.hdt_cfg.max_acl_rx_octets = 0U;
+	conn->llcp.hdt_cfg.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+static void lp_comm_fpe_none(struct ll_conn *conn)
+{
+	conn->llcp.fpe.features_peer = 0U;
+	conn->llcp.fpe.max_page = 0U;
+	conn->llcp.fpe.valid = 1U;
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 
 static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t evt, void *param)
 {
@@ -521,13 +686,24 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 	case PROC_DATA_LENGTH_UPDATE:
 		if (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_LENGTH_RSP) {
 			/* Apply changes in data lengths/times */
-			uint8_t dle_changed = ull_dle_update_eff(conn);
+			uint8_t dle_changed = ull_dle_update_eff_phy_s(conn, ctx->data.dle.phy_s);
 
 			if (dle_changed) {
 				lp_comm_ntf(conn, ctx);
 			}
 			llcp_lr_complete(conn);
 			ctx->state = LP_COMMON_STATE_IDLE;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+		} else if ((ctx->data.dle.phy_s == PDU_LENGTH_PHY_S_HDT) &&
+			   ((ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP) ||
+			    (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_REJECT_IND) ||
+			    (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND))) {
+			/* Peer does not accept the LE HDT PHY data length set, keep the
+			 * refConnDflt remote values.
+			 */
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 		} else if (ctx->response_opcode == PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP) {
 			/* Peer does not accept DLU, so disable on current connection */
 			feature_unmask_features(conn, LL_FEAT_BIT_DLE);
@@ -548,6 +724,63 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		/* Close the receive window opened when the request was transmitted */
+		ull_fsu_tifs_set(conn);
+
+		switch (ctx->response_opcode) {
+		case PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP:
+			if ((ctx->data.fsu.phys == 0U) || (ctx->data.fsu.spacing_type == 0U) ||
+			    (ctx->data.fsu.fsu < ctx->data.fsu.fsu_min) ||
+			    (ctx->data.fsu.fsu > ctx->data.fsu.fsu_max)) {
+				/* Selected frame space not in the requested range */
+				lp_comm_terminate_invalid_pdu(conn, ctx);
+				break;
+			}
+
+			/* Only the Host initiates the procedure locally, the Host is notified on
+			 * completion even when the frame spaces in use did not change.
+			 */
+			(void)ull_fsu_update_eff(conn, ctx->data.fsu.fsu, ctx->data.fsu.phys,
+						 ctx->data.fsu.spacing_type, false);
+			lp_comm_ntf(conn, ctx);
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+			if (ctx->unknown_response.type != PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ) {
+				lp_comm_terminate_invalid_pdu(conn, ctx);
+				break;
+			}
+
+			/* Peer does not support Frame Space Update, do not initiate it again on
+			 * this connection.
+			 */
+			conn->llcp.fex.fsu_unsupported = 1U;
+			lp_comm_ntf(conn, ctx);
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
+			if (ctx->reject_ext_ind.reject_opcode !=
+			    PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ) {
+				lp_comm_terminate_invalid_pdu(conn, ctx);
+				break;
+			}
+
+			/* Peer does not accept the requested frame spaces */
+			lp_comm_ntf(conn, ctx);
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		default:
+			/* Illegal response opcode */
+			lp_comm_terminate_invalid_pdu(conn, ctx);
+			break;
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 	case PROC_CTE_REQ:
 		lp_comm_complete_cte_req(conn, ctx);
@@ -583,6 +816,55 @@ static void lp_comm_complete(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		switch (ctx->response_opcode) {
+		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+			/* Peer does not support Feature Page Exchange, its feature page 1 is 0 */
+			feature_unmask_features(conn, LL_FEAT_BIT_EXT_FEAT_SET);
+			lp_comm_fpe_none(conn);
+			__fallthrough;
+		case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
+		case PDU_DATA_LLCTRL_TYPE_UNUSED:
+			if (ctx->data.fpe.host_initiated == 0U) {
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			} else if (ctx->node_ref.rx || llcp_ntf_alloc_is_available()) {
+				/* Either this is a piggy-back or there is a NTF node avail */
+				conn->llcp.fpe.host_pending = 0U;
+				lp_comm_ntf(conn, ctx);
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			} else {
+				/* Wait for a NTF node, procedure TO as for VERSION_IND */
+				llcp_lr_prt_restart(conn);
+				ctx->state = LP_COMMON_STATE_WAIT_NTF_AVAIL;
+			}
+			break;
+		default:
+			/* Illegal response opcode */
+			lp_comm_terminate_invalid_pdu(conn, ctx);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		switch (ctx->response_opcode) {
+		case PDU_DATA_LLCTRL_TYPE_UNKNOWN_RSP:
+			/* Peer does not support HDT, use the default values */
+			lp_comm_hdt_cfg_default(conn);
+			__fallthrough;
+		case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP:
+		case PDU_DATA_LLCTRL_TYPE_UNUSED:
+			llcp_lr_complete(conn);
+			ctx->state = LP_COMMON_STATE_IDLE;
+			break;
+		default:
+			/* Illegal response opcode */
+			lp_comm_terminate_invalid_pdu(conn, ctx);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -658,7 +940,8 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		if (feature_dle(conn) && !ull_cp_remote_dle_pending(conn)) {
+		if (feature_dle(conn) && lp_comm_dle_peer_supported(conn, ctx) &&
+		    !lp_comm_dle_remote_pending(conn, ctx)) {
 			if (llcp_lr_ispaused(conn) || !llcp_tx_alloc_peek(conn, ctx)) {
 				ctx->state = LP_COMMON_STATE_WAIT_TX;
 			} else {
@@ -684,6 +967,14 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		}
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		/* Wait for a peer initiated procedure to complete, frame spaces are applied
+		 * on acknowledgment of its response
+		 */
+		lp_comm_tx_proxy(conn, ctx, ull_cp_remote_fsu_pending(conn));
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 	case PROC_CTE_REQ:
 		if (conn->llcp.cte_req.is_enabled &&
@@ -714,6 +1005,37 @@ static void lp_comm_send_req(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		lp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		if (conn->llcp.fpe.valid ||
+		    (conn->llcp.fex.valid &&
+		     !(conn->llcp.fex.features_peer & LL_FEAT_BIT_EXT_FEAT_SET))) {
+			/* Feature page already known, or the peer does not support the
+			 * Feature Page Exchange procedure, complete without sending a request.
+			 */
+			if (!conn->llcp.fpe.valid) {
+				lp_comm_fpe_none(conn);
+			}
+			ctx->response_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+			lp_comm_complete(conn, ctx, evt, param);
+		} else {
+			lp_comm_tx_proxy(conn, ctx, false);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		if ((conn->llcp.hdt_cfg.valid != 0U) || !feature_peer_hdt(conn)) {
+			/* Already exchanged, e.g. initiated by the peer, or the peer does
+			 * not support HDT, complete without sending a request.
+			 */
+			ctx->response_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+			lp_comm_complete(conn, ctx, evt, param);
+		} else {
+			lp_comm_tx_proxy(conn, ctx, false);
+		}
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -823,9 +1145,14 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		break;
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PDU_DATA_LLCTRL_TYPE_LENGTH_RSP:
-		llcp_pdu_decode_length_rsp(conn, pdu);
+		llcp_pdu_decode_length_rsp(conn, pdu, ctx->data.dle.phy_s);
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_RSP:
+		llcp_pdu_decode_fsu_rsp(ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_REQ)
 	case PDU_DATA_LLCTRL_TYPE_CTE_RSP:
 		llcp_pdu_decode_cte_rsp(ctx, pdu);
@@ -836,6 +1163,16 @@ static void lp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_rsp(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_RSP:
+		llcp_pdu_decode_feature_ext_rsp(conn, ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_RSP:
+		llcp_pdu_decode_hdt_config(conn, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	case PDU_DATA_LLCTRL_TYPE_REJECT_EXT_IND:
 		llcp_pdu_decode_reject_ext_ind(ctx, pdu);
 		break;
@@ -884,6 +1221,16 @@ static void lp_comm_st_wait_ntf_avail(struct ll_conn *conn, struct proc_ctx *ctx
 				ctx->state = LP_COMMON_STATE_IDLE;
 			}
 			break;
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+		case PROC_FEATURE_PAGE_EXCHANGE:
+			if (llcp_ntf_alloc_is_available()) {
+				conn->llcp.fpe.host_pending = 0U;
+				lp_comm_ntf(conn, ctx);
+				llcp_lr_complete(conn);
+				ctx->state = LP_COMMON_STATE_IDLE;
+			}
+			break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
 		default:
 			/* If we get here it is not good since only VERSION EXCHANGE procedure
 			 * out of the ones handled in ull_llcp_common should end up waiting for
@@ -1009,19 +1356,47 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 #endif /* CONFIG_BT_CTLR_CENTRAL_ISO || CONFIG_BT_CTLR_PERIPHERAL_ISO */
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PDU_DATA_LLCTRL_TYPE_LENGTH_REQ:
-		llcp_pdu_decode_length_req(conn, pdu);
+		ctx->data.dle.phy_s = llcp_pdu_decode_length_req(conn, pdu);
 		/* On reception of REQ mark RSP open for local piggy-back
 		 * Pause data tx, to ensure we can later (on RSP tx ack) update TX DLE without
 		 * conflicting with out-going LL Data PDUs
 		 * See BT Core 5.2 Vol6: B-4.5.10 & B-5.1.9
 		 */
 		llcp_tx_pause_data(conn, LLCP_TX_QUEUE_PAUSE_DATA_DATA_LENGTH);
-		ctx->data.dle.ntf_dle = ull_dle_update_eff_rx(conn);
+		ctx->data.dle.ntf_dle = ull_dle_update_eff_rx_phy_s(conn, ctx->data.dle.phy_s);
 
 		/* Mark RX pdu to be removed from RX queue, but NOT be released */
 		llcp_rx_node_retain(ctx);
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ:
+		llcp_pdu_decode_fsu_req(ctx, pdu);
+
+		ctx->data.fsu.error = llcp_fsu_validate(ctx->data.fsu.fsu_min,
+							ctx->data.fsu.fsu_max,
+							ctx->data.fsu.phys,
+							ctx->data.fsu.spacing_type);
+		if (ctx->data.fsu.error == BT_HCI_ERR_SUCCESS) {
+			/* Select the smallest frame space in range supported by the radio */
+			ctx->data.fsu.fsu = MAX(ctx->data.fsu.fsu_min,
+						CONFIG_BT_CTLR_FRAME_SPACE_MIN_US);
+
+			/* Apply the selected frame space before transmitting the response, keep
+			 * receiving with the current frame space until the response is
+			 * acknowledged.
+			 */
+			ctx->data.fsu.ntf_fsu =
+				ull_fsu_update_eff(conn, ctx->data.fsu.fsu, ctx->data.fsu.phys,
+						   ctx->data.fsu.spacing_type, true);
+		} else {
+			ctx->data.fsu.ntf_fsu = false;
+		}
+
+		/* Mark RX pdu to be removed from RX queue, but NOT be released */
+		llcp_rx_node_retain(ctx);
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RSP)
 	case PDU_DATA_LLCTRL_TYPE_CTE_REQ:
 		llcp_pdu_decode_cte_req(ctx, pdu);
@@ -1032,6 +1407,16 @@ static void rp_comm_rx_decode(struct ll_conn *conn, struct proc_ctx *ctx, struct
 		llcp_pdu_decode_clock_accuracy_req(ctx, pdu);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PDU_DATA_LLCTRL_TYPE_FEATURE_EXT_REQ:
+		llcp_pdu_decode_feature_ext_req(conn, ctx, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PDU_DATA_LLCTRL_TYPE_HDT_CONFIG_REQ:
+		llcp_pdu_decode_hdt_config(conn, pdu);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown opcode */
 		LL_ASSERT_DBG(0);
@@ -1067,11 +1452,23 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		break;
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 	case PROC_DATA_LENGTH_UPDATE:
-		llcp_pdu_encode_length_rsp(conn, pdu);
+		llcp_pdu_encode_length_rsp(conn, pdu, ctx->data.dle.phy_s);
 		ctx->node_ref.tx_ack = tx;
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		if (ctx->data.fsu.error != BT_HCI_ERR_SUCCESS) {
+			llcp_pdu_encode_reject_ext_ind(pdu, PDU_DATA_LLCTRL_TYPE_FRAME_SPACE_REQ,
+						       ctx->data.fsu.error);
+		} else {
+			llcp_pdu_encode_fsu_rsp(ctx, pdu);
+		}
+		ctx->node_ref.tx_ack = tx;
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RSP)
 	case PROC_CTE_REQ: {
 		uint8_t err_code = 0;
@@ -1113,6 +1510,19 @@ static void rp_comm_tx(struct ll_conn *conn, struct proc_ctx *ctx)
 		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		llcp_pdu_encode_feature_ext_rsp(conn, ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		hdt_cfg_local_get(conn, ctx);
+		llcp_pdu_encode_hdt_config_rsp(ctx, pdu);
+		ctx->rx_opcode = PDU_DATA_LLCTRL_TYPE_UNUSED;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -1138,11 +1548,11 @@ static void rp_comm_st_idle(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t 
 		break;
 	}
 }
-#if defined(CONFIG_BT_CTLR_DATA_LENGTH)
-static void rp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t generate_ntf)
+
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH) || defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+static void rp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx, bool generate_ntf)
 {
 	struct node_rx_pdu *ntf;
-	struct pdu_data *pdu;
 
 	/* Allocate ntf node */
 	ntf = ctx->node_ref.rx;
@@ -1156,17 +1566,32 @@ static void rp_comm_ntf(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t gene
 	ntf->hdr.type = NODE_RX_TYPE_RELEASE;
 
 	if (generate_ntf) {
+		struct pdu_data *pdu;
+
 		ntf->hdr.type = NODE_RX_TYPE_DC_PDU;
 		ntf->hdr.handle = conn->lll.handle;
 		pdu = (struct pdu_data *)ntf->pdu;
-		LL_ASSERT_DBG(ctx->proc == PROC_DATA_LENGTH_UPDATE);
-		llcp_ntf_encode_length_change(conn, pdu);
+		switch (ctx->proc) {
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+		case PROC_DATA_LENGTH_UPDATE:
+			llcp_ntf_encode_length_change(conn, pdu, ctx->data.dle.phy_s);
+			break;
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+		case PROC_FRAME_SPACE:
+			llcp_ntf_encode_fsu_change(ctx, pdu);
+			break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
+		default:
+			LL_ASSERT_DBG(0);
+			break;
+		}
 	}
 
 	/* Enqueue notification towards LL - releases mem if no ntf */
 	ll_rx_put_sched(ntf->hdr.link, ntf);
 }
-#endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH || CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
 static bool rp_comm_tx_proxy(struct ll_conn *conn, struct proc_ctx *ctx, const bool complete)
 {
@@ -1270,6 +1695,11 @@ static void rp_comm_send_rsp(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		rp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+	case PROC_FRAME_SPACE:
+		rp_comm_tx_proxy(conn, ctx, false);
+		break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RSP)
 	case PROC_CTE_REQ:
 		if (llcp_rr_ispaused(conn) ||
@@ -1289,6 +1719,18 @@ static void rp_comm_send_rsp(struct ll_conn *conn, struct proc_ctx *ctx, uint8_t
 		rp_comm_tx_proxy(conn, ctx, false);
 		break;
 #endif /* CONFIG_BT_CTLR_SCA_UPDATE */
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+	case PROC_FEATURE_PAGE_EXCHANGE:
+		/* Always respond on remote feature page exchange */
+		rp_comm_tx_proxy(conn, ctx, true);
+		break;
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PROC_HDT_CONFIG:
+		/* Always respond on remote HDT configuration exchange */
+		rp_comm_tx_proxy(conn, ctx, true);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 	default:
 		/* Unknown procedure */
 		LL_ASSERT_DBG(0);
@@ -1349,17 +1791,29 @@ static void rp_comm_st_wait_tx_ack(struct ll_conn *conn, struct proc_ctx *ctx, u
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 		case PROC_DATA_LENGTH_UPDATE: {
 			/* Apply changes in data lengths/times */
-			uint8_t dle_changed = ull_dle_update_eff_tx(conn);
+			uint8_t dle_changed;
+
+			dle_changed = ull_dle_update_eff_tx_phy_s(conn, ctx->data.dle.phy_s);
 
 			dle_changed |= ctx->data.dle.ntf_dle;
 			llcp_tx_resume_data(conn, LLCP_TX_QUEUE_PAUSE_DATA_DATA_LENGTH);
 
-			rp_comm_ntf(conn, ctx, dle_changed);
+			rp_comm_ntf(conn, ctx, (dle_changed != 0U));
 			llcp_rr_complete(conn);
 			ctx->state = RP_COMMON_STATE_IDLE;
 			break;
 		}
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+		case PROC_FRAME_SPACE:
+			/* Peer has received the response, close the receive window */
+			ull_fsu_tifs_set(conn);
+
+			rp_comm_ntf(conn, ctx, ctx->data.fsu.ntf_fsu);
+			llcp_rr_complete(conn);
+			ctx->state = RP_COMMON_STATE_IDLE;
+			break;
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 #if defined(CONFIG_BT_CTLR_DF_CONN_CTE_RSP)
 		case PROC_CTE_REQ: {
 			/* add PHY update pause = false here */

@@ -119,6 +119,11 @@ static int prepare_cb(struct lll_prepare_param *p)
 	/* Reset connection event global variables */
 	lll_conn_prepare_reset();
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Latch PHYs used in this connection event */
+	lll_conn_phy_event_latch(lll);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* Calculate the current event latency */
 	lll->lazy_prepare = p->lazy;
 	lll->latency_event = lll->latency_prepare + lll->lazy_prepare;
@@ -131,6 +136,10 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 	/* Reset accumulated latencies */
 	lll->latency_prepare = 0;
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	lll_conn_chan_map_update(lll, event_counter);
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 	if (lll->data_chan_sel) {
 #if defined(CONFIG_BT_CTLR_CHAN_SEL_2)
@@ -177,10 +186,22 @@ static int prepare_cb(struct lll_prepare_param *p)
 	radio_tx_power_set(RADIO_TXP_DEFAULT);
 #endif
 
-	radio_aa_set(lll->access_addr);
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (LLL_CONN_PHY_RX_HDT(lll)) {
+		/* LE HDT PHY uses the HDT Packet Address as access address */
+		radio_aa_set(lll->hdt.hpa);
+	} else
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+	{
+		radio_aa_set(lll->access_addr);
+	}
 	radio_crc_configure(PDU_CRC_POLYNOMIAL,
 					sys_get_le24(lll->crc_init));
 	lll_chan_set(data_chan_use);
+
+#if defined(CONFIG_BT_CTLR_CHAN_METRICS_EVENT)
+	lll->central.chan_curr = data_chan_use;
+#endif /* CONFIG_BT_CTLR_CHAN_METRICS_EVENT */
 
 	lll_conn_tx_pkt_set(lll, pdu_data_tx);
 
@@ -205,7 +226,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 #endif /* CONFIG_BT_CTLR_DF_CONN_CTE_RX */
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	radio_switch_complete_and_rx(lll->phy_rx);
+	radio_switch_complete_and_rx(LLL_CONN_PHY_RX(lll));
 #else /* !CONFIG_BT_CTLR_PHY */
 	radio_switch_complete_and_rx(0);
 #endif /* !CONFIG_BT_CTLR_PHY */
@@ -228,7 +249,7 @@ static int prepare_cb(struct lll_prepare_param *p)
 
 #if defined(CONFIG_BT_CTLR_PHY)
 	radio_gpio_pa_lna_enable(remainder_us +
-				 radio_tx_ready_delay_get(lll->phy_tx,
+				 radio_tx_ready_delay_get(LLL_CONN_PHY_TX(lll),
 							  lll->phy_flags) -
 				 HAL_RADIO_GPIO_PA_OFFSET);
 #else /* !CONFIG_BT_CTLR_PHY */

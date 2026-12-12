@@ -2,6 +2,7 @@
 
 add_subdirectory(utils)
 add_subdirectory_ifdef(CONFIG_COAP coap)
+add_subdirectory_ifdef(CONFIG_EAP_PEER eap)
 add_subdirectory_ifdef(CONFIG_FTP_CLIENT ftp)
 add_subdirectory_ifdef(CONFIG_LWM2M lwm2m)
 add_subdirectory_ifdef(CONFIG_SOCKS socks)
@@ -30,6 +31,7 @@ add_subdirectory_ifdef(CONFIG_NETMIDI2_HOST          midi2)
 add_subdirectory_ifdef(CONFIG_SSH                    ssh)
 add_subdirectory_ifdef(CONFIG_WIREGUARD              wireguard)
 add_subdirectory_ifdef(CONFIG_QUIC                   quic)
+add_subdirectory_ifdef(CONFIG_SNMP                   snmp)
 add_subdirectory_ifdef(CONFIG_STUN                   stun)
 
 if(CONFIG_NET_DHCPV4 OR CONFIG_NET_DHCPV4_SERVER)

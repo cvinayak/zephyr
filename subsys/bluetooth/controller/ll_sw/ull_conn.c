@@ -17,6 +17,7 @@
 #include "hal/ecb.h"
 #include "hal/ccm.h"
 #include "hal/ticker.h"
+#include "hal/radio_hdt.h"
 
 #include "util/util.h"
 #include "util/mem.h"
@@ -33,6 +34,7 @@
 
 #include "lll.h"
 #include "lll_clock.h"
+#include "lll_chan.h"
 #include "lll/lll_df_types.h"
 #include "lll_conn.h"
 #include "lll_conn_iso.h"
@@ -85,6 +87,15 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(bt_ctlr_ull_conn);
 
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+/* Test-only: per-connection count of events the device was actually present
+ * for (radio active). Used by bsim cadence assertions; see Kconfig.
+ */
+volatile uint32_t ll_test_conn_event_count[CONFIG_BT_MAX_CONN];
+/* Connection events with a packet exchanged with the peer */
+volatile uint32_t ll_test_conn_trx_count[CONFIG_BT_MAX_CONN];
+#endif /* CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT */
+
 static int init_reset(void);
 #if !defined(CONFIG_BT_CTLR_LOW_LAT)
 static void tx_demux_sched(struct ll_conn *conn);
@@ -93,6 +104,9 @@ static void tx_demux(void *param);
 static struct node_tx *tx_ull_dequeue(struct ll_conn *conn, struct node_tx *tx);
 
 static void ticker_update_conn_op_cb(uint32_t status, void *param);
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT) && defined(CONFIG_BT_PERIPHERAL)
+static void ticker_update_conn_drift_op_cb(uint32_t status, void *param);
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT && CONFIG_BT_PERIPHERAL */
 static void ticker_stop_conn_op_cb(uint32_t status, void *param);
 static void ticker_start_conn_op_cb(uint32_t status, void *param);
 
@@ -109,6 +123,10 @@ static void tx_lll_flush(void *param);
 #if defined(CONFIG_BT_CTLR_LLID_DATA_START_EMPTY)
 static int empty_data_start_release(struct ll_conn *conn, struct node_tx *tx);
 #endif /* CONFIG_BT_CTLR_LLID_DATA_START_EMPTY */
+
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH) && defined(CONFIG_BT_CTLR_PHY_HDT)
+static void dle_hdt_local_trim(uint16_t *octets, uint16_t *time, uint16_t octets_max);
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH && CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_CONN_PARAM_REQ)
 /* Connection context pointer used as CPR mutex to serialize connection
@@ -154,6 +172,17 @@ static uint16_t default_tx_time;
 static uint8_t default_phy_tx;
 static uint8_t default_phy_rx;
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t default_hdt_rates;
+static uint8_t default_hdt_mic_64;
+static uint8_t default_hdt_pkt_fmt;
+
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+static uint16_t default_hdt_tx_octets;
+static uint16_t default_hdt_tx_time;
+#endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 static struct past_params default_past_params;
@@ -336,6 +365,108 @@ uint8_t ll_conn_update(uint16_t handle, uint8_t cmd, uint8_t status, uint16_t in
 
 	return 0;
 }
+
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+uint8_t ll_subrate_req(uint16_t handle, uint16_t subrate_min, uint16_t subrate_max,
+		       uint16_t max_latency, uint16_t continuation_number,
+		       uint16_t supervision_timeout)
+{
+	struct ll_conn *conn;
+
+	conn = ll_connected_get(handle);
+	if (conn == NULL) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	/* Parameter range checks, Core Spec Vol 4, Part E, Section 7.8.124 */
+	if ((subrate_min < 0x0001U) || (subrate_min > 0x01F4U) ||
+	    (subrate_max < 0x0001U) || (subrate_max > 0x01F4U) ||
+	    (max_latency > 0x01F3U) || (continuation_number > 0x01F3U) ||
+	    (supervision_timeout < 0x000AU) || (supervision_timeout > 0x0C80U)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if ((subrate_max < subrate_min) || (continuation_number >= subrate_max) ||
+	    ((uint32_t)subrate_max * (max_latency + 1U) > 500U)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	/* Supervision timeout shall exceed 2 x connInterval x Subrate_Max x
+	 * (Max_Latency + 1).
+	 */
+	if (((uint64_t)lll_conn_interval_us(&conn->lll) * subrate_max * (max_latency + 1U) *
+	     2U) >= ((uint64_t)supervision_timeout * 10U * USEC_PER_MSEC)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	/* On the Central, this command also sets the acceptable parameters for
+	 * subsequent Peripheral-initiated requests (Section 7.8.124).
+	 */
+	if (conn->lll.role == BT_HCI_ROLE_CENTRAL) {
+		conn->subrate.acc_factor_min = subrate_min;
+		conn->subrate.acc_factor_max = subrate_max;
+		conn->subrate.acc_max_latency = max_latency;
+		conn->subrate.acc_continuation_number = continuation_number;
+		conn->subrate.acc_supervision_timeout = supervision_timeout;
+	}
+
+	return ull_cp_subrate_req(conn, subrate_min, subrate_max, max_latency,
+				  continuation_number, supervision_timeout);
+}
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+uint8_t ll_conn_rate_req(uint16_t handle, uint16_t interval_min, uint16_t interval_max,
+			 uint16_t subrate_min, uint16_t subrate_max, uint16_t max_latency,
+			 uint16_t continuation_number, uint16_t supervision_timeout,
+			 uint16_t min_ce_len, uint16_t max_ce_len)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (conn == NULL) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	/* Parameter range checks, intervals and connection event lengths in 125 us units,
+	 * supervision timeout in 10 ms units.
+	 */
+	if ((!IS_ENABLED(CONFIG_BT_CONN_PARAM_ANY) && (interval_min < 0x0003U)) ||
+	    (interval_max > 0x7D00U) || (interval_min > interval_max) ||
+	    (subrate_min < 0x0001U) || (subrate_max > 0x01F4U) || (subrate_min > subrate_max) ||
+	    (max_latency > 0x01F3U) || (continuation_number >= subrate_max) ||
+	    (supervision_timeout < 0x000AU) || (supervision_timeout > 0x0C80U) ||
+	    ((uint32_t)subrate_max * (max_latency + 1U) > 500U) ||
+	    (min_ce_len > max_ce_len) || (max_ce_len > BT_HCI_LE_SCI_CE_LEN_MAX_125US)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	/* Supervision timeout shall exceed 2 x Connection_Interval_Max x Subrate_Max x
+	 * (Max_Latency + 1).
+	 */
+	if (((uint64_t)interval_max * CONN_SCI_INT_UNIT_US * subrate_max * (max_latency + 1U) *
+	     2U) >= ((uint64_t)supervision_timeout * 10U * USEC_PER_MSEC)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	/* None of the requested connection intervals supported by this Controller */
+	if (interval_max < ll_conn_rate_interval_min_get()) {
+		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+	}
+
+	err = ull_cp_conn_rate_req(conn, interval_min, interval_max, subrate_min, subrate_max,
+				   max_latency, continuation_number, supervision_timeout);
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && (err == BT_HCI_ERR_SUCCESS) &&
+	    (conn->lll.role == BT_HCI_ROLE_PERIPHERAL)) {
+		/* Respond promptly to the Central's LL_CONNECTION_RATE_IND */
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return err;
+}
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 
 uint8_t ll_chm_get(uint16_t handle, uint8_t *chm)
 {
@@ -523,6 +654,30 @@ uint8_t ll_feature_req_send(uint16_t handle)
 }
 #endif /* CONFIG_BT_CENTRAL || CONFIG_BT_CTLR_PER_INIT_FEAT_XCHG */
 
+#if defined(CONFIG_BT_CTLR_EXTENDED_FEAT_SET)
+uint8_t ll_feature_all_req_send(uint16_t handle)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	err = ull_cp_feature_all_exchange(conn);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && conn->lll.role) {
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_EXTENDED_FEAT_SET */
+
 uint8_t ll_version_ind_send(uint16_t handle)
 {
 	struct ll_conn *conn;
@@ -596,6 +751,49 @@ uint8_t ll_length_req_send(uint16_t handle, uint16_t tx_octets, uint16_t tx_time
 	return 0;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint8_t ll_length_req_v2_send(uint16_t handle, uint16_t tx_octets, uint16_t tx_time,
+			      uint8_t phys)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		return ll_length_req_send(handle, tx_octets, tx_time);
+	}
+
+	if (phys != PDU_LENGTH_PHY_S_HDT) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PARAM_CHECK) &&
+	    (!IN_RANGE(tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) ||
+	     !IN_RANGE(tx_time, PDU_HDT_DLE_TIME_MIN, PDU_DC_PAYLOAD_TIME_MAX_CODED))) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	if (!feature_peer_hdt(conn)) {
+		return BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+
+	err = ull_cp_hdt_data_length_update(conn, tx_octets, tx_time);
+	if (err) {
+		return err;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && conn->lll.role) {
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 void ll_length_default_get(uint16_t *max_tx_octets, uint16_t *max_tx_time)
 {
 	*max_tx_octets = default_tx_octets;
@@ -629,6 +827,92 @@ void ll_length_max_get(uint16_t *max_tx_octets, uint16_t *max_tx_time,
 	*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, PHY);
 #undef PHY
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint8_t ll_length_default_v2_get(uint8_t phys, uint16_t *max_tx_octets, uint16_t *max_tx_time)
+{
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		ll_length_default_get(max_tx_octets, max_tx_time);
+	} else if (phys == PDU_LENGTH_PHY_S_HDT) {
+		*max_tx_octets = default_hdt_tx_octets;
+		*max_tx_time = default_hdt_tx_time;
+	} else {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	return 0;
+}
+
+uint8_t ll_length_default_v2_set(uint16_t max_tx_octets, uint16_t max_tx_time, uint8_t phys)
+{
+	if (phys == PDU_LENGTH_PHY_S_GFSK) {
+		return ll_length_default_set(max_tx_octets, max_tx_time);
+	}
+
+	if (phys != PDU_LENGTH_PHY_S_HDT) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_PARAM_CHECK) &&
+	    (!IN_RANGE(max_tx_octets, PDU_HDT_DLE_OCTETS_MIN, PDU_HDT_DLE_OCTETS_MAX) ||
+	     !IN_RANGE(max_tx_time, PDU_HDT_DLE_TIME_MIN, PDU_DC_PAYLOAD_TIME_MAX_CODED))) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	default_hdt_tx_octets = max_tx_octets;
+	default_hdt_tx_time = max_tx_time;
+
+	return 0;
+}
+
+uint8_t ll_length_max_v2_get(uint8_t phy, uint16_t *max_tx_octets, uint16_t *max_tx_time,
+			     uint16_t *max_rx_octets, uint16_t *max_rx_time, uint8_t *tx_win,
+			     uint8_t *rx_win, uint16_t *max_rx_octets_per_pkt)
+{
+	/* Up to PDU_HDT_ACL_RX_WIN_MAX payloads per packet format 1 packet */
+	*tx_win = PDU_HDT_ACL_RX_WIN_MAX;
+	*rx_win = PDU_HDT_ACL_RX_WIN_MAX;
+
+	switch (phy) {
+	case 0x00: /* Maximum across all PHYs */
+		ll_length_max_get(max_tx_octets, max_tx_time, max_rx_octets, max_rx_time);
+		break;
+
+	case 0x01: /* LE 1M */
+	case 0x02: /* LE 2M */
+		*max_tx_octets = LL_LENGTH_OCTETS_TX_MAX;
+		*max_rx_octets = LL_LENGTH_OCTETS_RX_MAX;
+		*max_tx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_TX_MAX, BIT(phy - 1U));
+		*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, BIT(phy - 1U));
+		break;
+
+#if defined(CONFIG_BT_CTLR_PHY_CODED)
+	case 0x03: /* LE Coded */
+		*max_tx_octets = LL_LENGTH_OCTETS_TX_MAX;
+		*max_rx_octets = LL_LENGTH_OCTETS_RX_MAX;
+		*max_tx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_TX_MAX, PHY_CODED);
+		*max_rx_time = PDU_DC_MAX_US(LL_LENGTH_OCTETS_RX_MAX, PHY_CODED);
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_CODED */
+
+	case 0x05: /* LE HDT */
+		*max_tx_octets = UINT16_MAX;
+		*max_tx_time = UINT16_MAX;
+		dle_hdt_local_trim(max_tx_octets, max_tx_time, LL_LENGTH_OCTETS_TX_MAX);
+		*max_rx_octets = UINT16_MAX;
+		*max_rx_time = UINT16_MAX;
+		dle_hdt_local_trim(max_rx_octets, max_rx_time, LL_LENGTH_OCTETS_RX_MAX);
+		break;
+
+	default:
+		return BT_HCI_ERR_CMD_DISALLOWED;
+	}
+
+	*max_rx_octets_per_pkt = *max_rx_octets * *rx_win;
+
+	return 0;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_PHY)
@@ -657,6 +941,167 @@ uint8_t ll_phy_default_set(uint8_t tx, uint8_t rx)
 
 	return 0;
 }
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t hdt_pkt_fmt_check(uint8_t pkt_fmt)
+{
+	if (pkt_fmt > BT_HCI_LE_HDT_PF1) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	if ((pkt_fmt == BT_HCI_LE_HDT_PF1) &&
+	    ((LL_FEAT_PAGE1 & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) == 0U)) {
+		return BT_HCI_ERR_UNSUPP_FEATURE_PARAM_VAL;
+	}
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+uint8_t ll_hdt_default_params_set(uint8_t mic_len, uint8_t pkt_fmt, uint16_t rates)
+{
+	uint8_t err;
+
+	if (((mic_len != BT_HCI_LE_HDT_MIC_LEN_64) && (mic_len != BT_HCI_LE_HDT_MIC_LEN_128)) ||
+	    ((rates & ~PDU_HDT_RATE_MASK) != 0U)) {
+		return BT_HCI_ERR_INVALID_PARAM;
+	}
+
+	err = hdt_pkt_fmt_check(pkt_fmt);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	default_hdt_rates = rates;
+	default_hdt_mic_64 = (mic_len == BT_HCI_LE_HDT_MIC_LEN_64) ? 1U : 0U;
+	default_hdt_pkt_fmt = pkt_fmt;
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+uint8_t ll_phy_hdt_opts_set(uint16_t handle, uint16_t opts)
+{
+	struct ll_conn *conn;
+	uint8_t pkt_fmt;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (!conn) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	pkt_fmt = (opts & BT_HCI_LE_PHY_OPT_HDT_PF_MASK) >> 8;
+	err = hdt_pkt_fmt_check(pkt_fmt);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	conn->hdt_pref.rates = (opts >> 2) & PDU_HDT_RATE_MASK;
+	conn->hdt_pref.mic_64 = ((opts & BT_HCI_LE_PHY_OPT_HDT_MIC_64) != 0U) ? 1U : 0U;
+	conn->hdt_pref.pkt_fmt = pkt_fmt;
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+void ull_conn_hdt_pref_init(struct ll_conn *conn)
+{
+	conn->hdt_pref.rates = default_hdt_rates;
+	conn->hdt_pref.mic_64 = default_hdt_mic_64;
+	conn->hdt_pref.pkt_fmt = default_hdt_pkt_fmt;
+}
+
+/* Rates the local Controller allows on the ACL: the implemented rates the Host
+ * prefers, or all implemented rates when there is no such rate, limited to
+ * contiguous rates starting at the lowest one (Table 2.27).
+ */
+uint8_t ull_conn_hdt_rates_get(struct ll_conn *conn)
+{
+	uint8_t rates;
+	uint8_t mask;
+	uint8_t bit;
+
+	rates = conn->hdt_pref.rates & radio_hdt_rates_get();
+	if (rates == 0U) {
+		rates = radio_hdt_rates_get();
+	}
+
+	bit = BIT(find_lsb_set(rates) - 1U);
+	mask = 0U;
+	while ((bit & rates) != 0U) {
+		mask |= bit;
+		bit <<= 1;
+	}
+
+	return mask;
+}
+
+/* Rates the peer receives on the ACL, ACL_RX_Rates of 0 means the mandatory
+ * rates and the optional rates the peer supports receiving.
+ */
+uint8_t ull_conn_hdt_peer_rx_rates_get(struct ll_conn *conn)
+{
+	const uint64_t features = conn->llcp.fpe.features_peer;
+	uint8_t rates;
+
+	rates = conn->llcp.hdt_cfg.acl_rx_rates & PDU_HDT_RATE_MASK;
+	if (rates != 0U) {
+		return rates;
+	}
+
+	rates = PDU_HDT_RATE_HDT2 | PDU_HDT_RATE_HDT3 | PDU_HDT_RATE_HDT4;
+	if ((features & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT6)) != 0U) {
+		rates |= PDU_HDT_RATE_HDT6;
+		if ((features & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_RX_HDT7_5)) != 0U) {
+			rates |= PDU_HDT_RATE_HDT7_5;
+		}
+	}
+
+	return rates;
+}
+
+/* Rate Indicator of the highest rate in the rates bitmap (Table 2.27), HDT2
+ * when the bitmap is empty.
+ */
+uint8_t ull_conn_hdt_ri_get(uint8_t rates)
+{
+	if (rates == 0U) {
+		return 1U;
+	}
+
+	return find_msb_set(rates);
+}
+
+/* Packet format 1 is used when supported by the local Controller and not
+ * excluded by the Host.
+ */
+static bool hdt_pf1_local(struct ll_conn *conn)
+{
+	return ((LL_FEAT_PAGE1 & LL_FEAT_PAGE1_BIT(BT_LE_FEAT_BIT_HDT_PACKET_FORMAT_1)) != 0U) &&
+	       (conn->hdt_pref.pkt_fmt != BT_HCI_LE_HDT_PF0);
+}
+
+/* Payloads per packet format 1 packet the local Controller transmits on a
+ * CIS.
+ */
+uint8_t ull_conn_hdt_cis_win_tx_get(struct ll_conn *conn)
+{
+	return hdt_pf1_local(conn) ? PDU_HDT_CIS_WIN_MAX : 1U;
+}
+
+/* Payloads per packet format 1 packet the local Controller receives on a CIS,
+ * an ISO Rx buffer each.
+ */
+uint8_t ull_conn_hdt_cis_win_rx_get(struct ll_conn *conn)
+{
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+	return hdt_pf1_local(conn) ?
+	       MIN(PDU_HDT_CIS_WIN_MAX, CONFIG_BT_CTLR_ISO_RX_BUFFERS) : 1U;
+#else /* !CONFIG_BT_CTLR_CONN_ISO */
+	ARG_UNUSED(conn);
+
+	return 1U;
+#endif /* !CONFIG_BT_CTLR_CONN_ISO */
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 uint8_t ll_phy_req_send(uint16_t handle, uint8_t tx, uint8_t flags, uint8_t rx)
 {
@@ -718,13 +1163,7 @@ uint8_t ll_apto_get(uint16_t handle, uint16_t *apto)
 		return BT_HCI_ERR_UNKNOWN_CONN_ID;
 	}
 
-	if (conn->lll.interval >= BT_HCI_LE_INTERVAL_MIN) {
-		*apto = conn->apto_reload * conn->lll.interval *
-			CONN_INT_UNIT_US / (10U * USEC_PER_MSEC);
-	} else {
-		*apto = conn->apto_reload * (conn->lll.interval + 1U) *
-			CONN_LOW_LAT_INT_UNIT_US / (10U * USEC_PER_MSEC);
-	}
+	*apto = conn->apto_reload * lll_conn_interval_us(&conn->lll) / (10U * USEC_PER_MSEC);
 
 	return 0;
 }
@@ -744,17 +1183,8 @@ uint8_t ll_apto_set(uint16_t handle, uint16_t apto)
 		return BT_HCI_ERR_UNKNOWN_CONN_ID;
 	}
 
-	if (conn->lll.interval >= BT_HCI_LE_INTERVAL_MIN) {
-		conn->apto_reload =
-			RADIO_CONN_EVENTS(apto * 10U * USEC_PER_MSEC,
-					  conn->lll.interval *
-					  CONN_INT_UNIT_US);
-	} else {
-		conn->apto_reload =
-			RADIO_CONN_EVENTS(apto * 10U * USEC_PER_MSEC,
-					  (conn->lll.interval + 1U) *
-					  CONN_LOW_LAT_INT_UNIT_US);
-	}
+	conn->apto_reload = RADIO_CONN_EVENTS(apto * 10U * USEC_PER_MSEC,
+					      lll_conn_interval_us(&conn->lll));
 
 	return 0;
 }
@@ -813,6 +1243,20 @@ struct lll_conn *ull_conn_lll_get(uint16_t handle)
 	return &conn->lll;
 }
 
+struct lll_conn *ull_conn_lll_is_valid_get(struct lll_conn *lll)
+{
+	struct ll_conn *conn;
+
+	conn = HDR_LLL2ULL(lll);
+	if (((uint8_t *)conn < (uint8_t *)conn_pool) ||
+	    ((uint8_t *)conn > ((uint8_t *)conn_pool +
+				(sizeof(struct ll_conn) * (CONFIG_BT_MAX_CONN - 1U))))) {
+		return NULL;
+	}
+
+	return &conn->lll;
+}
+
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 uint16_t ull_conn_default_tx_octets_get(void)
 {
@@ -838,6 +1282,56 @@ uint8_t ull_conn_default_phy_rx_get(void)
 	return default_phy_rx;
 }
 #endif /* CONFIG_BT_CTLR_PHY */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+bool ull_conn_hpa_is_valid(const uint8_t *hpa)
+{
+	/* HPA shall not be 0x8E_8942_BED6, i.e. the advertising physical
+	 * channel access address extended by 0x8E.
+	 */
+	static const uint8_t hpa_invalid[PDU_HPA_SIZE] = {
+		0xD6U, 0xBEU, 0x42U, 0x89U, 0x8EU
+	};
+
+	return memcmp(hpa, hpa_invalid, PDU_HPA_SIZE) != 0;
+}
+
+void ull_conn_hpa_generate(uint8_t *hpa)
+{
+	bool unique;
+
+	do {
+		if (mayfly_is_running() != 0U) {
+			(void)lll_csrand_isr_get(hpa, PDU_HPA_SIZE);
+		} else {
+			(void)lll_csrand_get(hpa, PDU_HPA_SIZE);
+		}
+
+		unique = ull_conn_hpa_is_valid(hpa);
+		for (uint16_t i = 0U; unique && (i < ARRAY_SIZE(conn_pool)); i++) {
+			const struct lll_conn *lll = &conn_pool[i].lll;
+
+			if ((lll->hdt.hpa_valid != 0U) &&
+			    (memcmp(lll->hdt.hpa, hpa, PDU_HPA_SIZE) == 0)) {
+				unique = false;
+			}
+		}
+
+#if defined(CONFIG_BT_CTLR_CONN_ISO)
+		for (uint16_t handle = LL_CIS_HANDLE_BASE; unique && (handle <= LL_CIS_HANDLE_LAST);
+		     handle++) {
+			const struct ll_conn_iso_stream *cis = ll_conn_iso_stream_get(handle);
+
+			if ((cis->group != NULL) && (cis->lll.tx.phy == PHY_HDT) &&
+			    (cis->lll.hdt.hpa != hpa) &&
+			    (memcmp(cis->lll.hdt.hpa, hpa, PDU_HPA_SIZE) == 0)) {
+				unique = false;
+			}
+		}
+#endif /* CONFIG_BT_CTLR_CONN_ISO */
+	} while (!unique);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
 void ull_conn_default_past_param_set(uint8_t mode, uint16_t skip, uint16_t timeout,
@@ -998,6 +1492,148 @@ int ull_conn_llcp(struct ll_conn *conn, uint32_t ticks_at_expire,
 	return 0;
 }
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+/* Subrated event skipping only in steady state: while a control procedure is pending
+ * or running, every connection event is used so that an instant is never skipped past,
+ * and the Central is present on the union of the old and new subrated events in subrate
+ * transition mode.
+ */
+static bool conn_subrate_is_steady(struct ll_conn *conn)
+{
+	return (conn->subrate.factor > 1U) && (llcp_lr_peek(conn) == NULL) &&
+	       (llcp_rr_peek(conn) == NULL);
+}
+
+/* Connection-event scheduler for subrating (Core Spec Vol 6, Part B, 4.5.1).
+ * Given the event that just completed, advance the rolling connSubrateBaseEvent
+ * / continuation countdown and return the number of events to skip (the LLL
+ * latency_event; the event counter advances by latency_event+1):
+ *   - present on subrated events, where (event - base) mod factor == 0;
+ *   - the Peripheral additionally skips connPeripheralLatency subrated events
+ *     when idle (the Central must stay present on every subrated event);
+ *   - after a non-empty PDU, stay present for connContinuationNumber events.
+ * Only called in steady state (no active LLCP procedure), so it never skips past a
+ * connection update instant.
+ *
+ * Connection intervals shorter than the event preparation have the following
+ * events already prepared in ULL, and the ticker applies the returned skip after
+ * the latest prepared event; hence, the skip is relative to the latest prepared
+ * event.
+ */
+static uint16_t conn_subrate_latency_event(struct ll_conn *conn, uint8_t has_nonempty_pdu,
+					   bool have_tx)
+{
+	struct lll_conn *lll;
+	bool next_is_subrated;
+	uint16_t next_event;
+	int16_t event_diff;
+	uint16_t prepared;
+	uint16_t factor;
+	uint16_t phase;
+	uint16_t event;
+	uint16_t step;
+
+	lll = &conn->lll;
+	factor = conn->subrate.factor;
+
+	/* Event that just completed: the LLL prepare incremented event_counter to
+	 * the next value, and trx_cnt>0 guarantees it ran.
+	 */
+	event = lll->event_counter - 1U;
+
+	/* Position within the subrate cycle; phase 0 marks a subrated event. Only
+	 * (base_event mod factor) matters, so this stays consistent between Central
+	 * and Peripheral even though each applies the new parameters at a slightly
+	 * different event counter. Use the signed event distance so the phase is
+	 * correct even when base_event is still ahead of the counter (subrate_apply
+	 * seeds it a few events in the future) or the 16-bit counter has wrapped - a
+	 * plain unsigned (event - base) % factor is only right when factor divides
+	 * 65536 (i.e. powers of two).
+	 */
+	event_diff = (int16_t)(event - conn->subrate.base_event);
+	phase = (uint16_t)(((event_diff % (int16_t)factor) + (int16_t)factor) % (int16_t)factor);
+	next_is_subrated = true;
+
+	/* Re-anchor base_event to the current subrated event. Recomputing it from
+	 * the (shared) event counter and phase every event keeps the two sides in
+	 * step and stops it lagging during a continuation window - otherwise
+	 * base_event + factor could fall at or before the current event and the
+	 * returned skip count would underflow.
+	 */
+	conn->subrate.base_event = event - phase;
+
+	/* Reload the continuation countdown after data activity; clear it on a
+	 * subrated event with no activity so it does not leak across cycles.
+	 */
+	if (has_nonempty_pdu != 0U) {
+		conn->subrate.cont_num_left = conn->subrate.continuation_number;
+	} else if (phase == 0U) {
+		conn->subrate.cont_num_left = 0U;
+	}
+
+	if (conn->subrate.cont_num_left > 0U) {
+		conn->subrate.cont_num_left--;
+		next_is_subrated = false;
+	}
+
+	if (next_is_subrated) {
+		/* Next subrated event strictly after the current one. */
+		next_event = conn->subrate.base_event + factor;
+
+#if defined(CONFIG_BT_PERIPHERAL)
+		/* Peripheral latency stacks only on the Peripheral, when idle:
+		 * skip connPeripheralLatency additional subrated events. The
+		 * Central stays present on every subrated event so the Peripheral
+		 * can always reach it.
+		 */
+		if ((lll->role == BT_HCI_ROLE_PERIPHERAL) && !have_tx &&
+		    lll->periph.latency_enabled) {
+			next_event += factor * conn->subrate.peripheral_latency;
+		}
+#endif /* CONFIG_BT_PERIPHERAL */
+
+		step = factor;
+	} else {
+		next_event = event + 1U;
+		step = 1U;
+	}
+
+	/* Latest event prepared in ULL, events up to it are in the prepare pipeline */
+	prepared = conn->event_counter - 1U;
+	while ((int16_t)(next_event - prepared) <= 0) {
+		next_event += step;
+	}
+
+	return (uint16_t)(next_event - prepared) - 1U;
+}
+
+/* With events in the prepare pipeline, the latency of the completed event does not
+ * reflect the ticker lazy in use, hence always update the ticker lazy.
+ */
+static uint8_t conn_subrate_lazy_upd_get(struct ll_conn *conn)
+{
+	return (ull_ref_get(&conn->ull) != 0U) ? 1U : 0U;
+}
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
+#if defined(CONFIG_BT_PERIPHERAL)
+/* Break a lock step with the Central while forced to sync with it, by skipping
+ * one more event than in the previous forced event. A constant step having a
+ * common factor with the step of a Central skipping events, due to its own
+ * event length, stays out of phase until supervision timeout, an increasing
+ * step shifts the phase by a different count each event.
+ */
+static void periph_latency_bust(struct ll_conn *conn, uint16_t latency_event)
+{
+	if (conn->periph.latency_bust == 0U) {
+		conn->periph.latency_bust = latency_event;
+	}
+
+	conn->periph.latency_bust++;
+	conn->lll.latency_event = conn->periph.latency_bust;
+}
+#endif /* CONFIG_BT_PERIPHERAL */
+
 void ull_conn_done(struct node_rx_event_done *done)
 {
 	uint32_t ticks_drift_minus;
@@ -1010,6 +1646,7 @@ void ull_conn_done(struct node_rx_event_done *done)
 	struct ll_conn *conn;
 	uint8_t reason_final;
 	uint8_t force_lll;
+	uint8_t lazy_upd;
 	uint16_t lazy;
 	uint8_t force;
 
@@ -1021,6 +1658,23 @@ void ull_conn_done(struct node_rx_event_done *done)
 	if (unlikely(lll->handle == LLL_HANDLE_INVALID)) {
 		return;
 	}
+
+#if defined(CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT)
+	/* Count every connection event the device woke for (radio active),
+	 * regardless of whether a packet was exchanged: a subrating Central is
+	 * present on every subrated event even when the Peripheral coasts on its
+	 * latency (those events carry no trx), and a broken skip bursts to ~every
+	 * event (also no trx). So this must be counted here, not in the trx_cnt
+	 * path, or the burst is invisible.
+	 */
+	if ((lll->role == BT_HCI_ROLE_CENTRAL) && (lll->handle < CONFIG_BT_MAX_CONN)) {
+		ll_test_conn_event_count[lll->handle]++;
+
+		if (done->extra.trx_cnt != 0U) {
+			ll_test_conn_trx_count[lll->handle]++;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_TEST_CONN_EVENT_COUNT */
 
 	ull_cp_tx_ntf(conn);
 
@@ -1069,6 +1723,14 @@ void ull_conn_done(struct node_rx_event_done *done)
 	}
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->hdt.fmt_err != 0U) {
+		lll->hdt.fmt_err = 0U;
+
+		conn->llcp_terminate.reason_final = BT_HCI_ERR_INVALID_PACKET_FORMAT;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	reason_final = conn->llcp_terminate.reason_final;
 	if (reason_final) {
 		conn_cleanup(conn, reason_final);
@@ -1093,14 +1755,22 @@ void ull_conn_done(struct node_rx_event_done *done)
 	ticks_drift_minus = 0U;
 	ticks_slot_plus = 0U;
 	ticks_slot_minus = 0U;
+	lazy_upd = 0U;
 
 	if (done->extra.trx_cnt) {
 		if (0) {
 #if defined(CONFIG_BT_PERIPHERAL)
 		} else if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+			bool have_tx;
+
 			if (!conn->periph.drift_skip) {
 				ull_drift_ticks_get(done, &ticks_drift_plus,
 						    &ticks_drift_minus);
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+				conn->periph.ww_comp_us = done->extra.drift.window_widening_event_us;
+				conn->periph.ww_comp = PERIPH_WW_COMP_PENDING;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 				if (ticks_drift_plus || ticks_drift_minus) {
 					conn->periph.drift_skip =
@@ -1114,37 +1784,74 @@ void ull_conn_done(struct node_rx_event_done *done)
 				ull_conn_tx_demux(UINT8_MAX);
 			}
 
-			if (ull_tx_q_peek(&conn->tx_q) ||
-			    memq_peek(lll->memq_tx.head,
-				      lll->memq_tx.tail, NULL)) {
+			have_tx = ull_tx_q_peek(&conn->tx_q) ||
+				  memq_peek(lll->memq_tx.head,
+					    lll->memq_tx.tail, NULL);
+
+			if (0) {
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+			} else if (conn_subrate_is_steady(conn)) {
+				lll->latency_event = conn_subrate_latency_event(
+					conn, done->extra.has_nonempty_pdu, have_tx);
+				lazy_upd = conn_subrate_lazy_upd_get(conn);
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+			} else if (have_tx) {
 				lll->latency_event = 0U;
 			} else if (lll->periph.latency_enabled) {
 				lll->latency_event = lll->latency;
 			}
 #endif /* CONFIG_BT_PERIPHERAL */
+#if defined(CONFIG_BT_CENTRAL) && defined(CONFIG_BT_CTLR_SUBRATING)
+		} else if (lll->role == BT_HCI_ROLE_CENTRAL) {
+			/* The Central stays present on every subrated event (no
+			 * peripheral latency stacking for the Central role). When
+			 * not subrating, it is present on every event.
+			 */
+			if (conn_subrate_is_steady(conn)) {
+				lll->latency_event = conn_subrate_latency_event(
+					conn, done->extra.has_nonempty_pdu, false);
+				lazy_upd = conn_subrate_lazy_upd_get(conn);
+			} else {
+				lll->latency_event = 0U;
+			}
+#endif /* CONFIG_BT_CENTRAL && CONFIG_BT_CTLR_SUBRATING */
 		}
 
 		/* Reset connection failed to establish countdown */
 		conn->connect_expire = 0U;
 	} else {
 #if defined(CONFIG_BT_PERIPHERAL)
-		if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
-			conn->periph.drift_skip = 0U;
+		/* Events prepared before the drift compensation, missed or not, use the
+		 * uncompensated anchor point.
+		 */
+		if ((lll->role == BT_HCI_ROLE_PERIPHERAL) && (conn->periph.drift_skip != 0U)) {
+			conn->periph.drift_skip--;
 		}
 #endif /* CONFIG_BT_PERIPHERAL */
 	}
 
+	force = 0U;
+	force_lll = 0U;
 	elapsed_event = lll->lazy_prepare + 1U;
 
 	/* Reset supervision countdown */
-	if (done->extra.crc_valid && !done->extra.is_aborted) {
+	if ((done->extra.crc_valid != 0U) && (done->extra.is_aborted == 0U)) {
 		conn->supervision_expire = 0U;
+
+#if defined(CONFIG_BT_PERIPHERAL)
+		if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+			conn->periph.latency_bust = 0U;
+		}
+#endif /* CONFIG_BT_PERIPHERAL */
 	}
 
 	/* check connection failed to establish */
 	else if (conn->connect_expire) {
 		if (conn->connect_expire > elapsed_event) {
 			conn->connect_expire -= elapsed_event;
+
+			force = 1U;
+			force_lll = 1U;
 		} else {
 			conn_cleanup(conn, BT_HCI_ERR_CONN_FAIL_TO_ESTAB);
 
@@ -1160,13 +1867,7 @@ void ull_conn_done(struct node_rx_event_done *done)
 		if (!conn->supervision_expire) {
 			uint32_t conn_interval_us;
 
-			if (conn->lll.interval >= BT_HCI_LE_INTERVAL_MIN) {
-				conn_interval_us = conn->lll.interval *
-						   CONN_INT_UNIT_US;
-			} else {
-				conn_interval_us = (conn->lll.interval + 1U) *
-						   CONN_LOW_LAT_INT_UNIT_US;
-			}
+			conn_interval_us = lll_conn_interval_us(lll);
 
 			conn->supervision_expire = RADIO_CONN_EVENTS(
 				(conn->supervision_timeout * 10U * USEC_PER_MSEC),
@@ -1175,30 +1876,76 @@ void ull_conn_done(struct node_rx_event_done *done)
 	}
 
 	/* check supervision timeout */
-	force = 0U;
-	force_lll = 0U;
 	if (conn->supervision_expire) {
 		if (conn->supervision_expire > elapsed_event) {
+			uint32_t supervision_reload;
+			uint32_t conn_interval_us;
+
 			conn->supervision_expire -= elapsed_event;
 
 			/* break latency */
-			lll->latency_event = 0U;
+#if defined(CONFIG_BT_CTLR_SUBRATING) && defined(CONFIG_BT_CENTRAL)
+			/* While subrating, the Central is present on every subrated
+			 * event but the Peripheral may legitimately skip subrated
+			 * events (subrate peripheral latency). A missing packet at the
+			 * Central is therefore expected and must NOT break its subrate
+			 * skip - doing so collapses the Central to full rate until the
+			 * Peripheral reappears (one resync burst per subrate cycle).
+			 * The supervision counter still elapses (above) and the link is
+			 * dropped on true timeout below; only break latency to
+			 * re-acquire when genuinely close to that timeout.
+			 */
+			if (!((lll->role == BT_HCI_ROLE_CENTRAL) &&
+			      (conn->subrate.factor > 1U)) ||
+			    (conn->supervision_expire <= 6U))
+#endif /* CONFIG_BT_CTLR_SUBRATING && CONFIG_BT_CENTRAL */
+			{
+				lll->latency_event = 0U;
+			}
+
+			conn_interval_us = lll_conn_interval_us(lll);
+
+			supervision_reload = RADIO_CONN_EVENTS(
+				(conn->supervision_timeout * 10U * USEC_PER_MSEC),
+				conn_interval_us);
+
+			/* Mitigate instant passed in case a control procedures with instant is
+			 * initiated.
+			 */
+			bool is_instant_pass_stopgap =
+				((supervision_reload - conn->supervision_expire) >=
+				 ((CONN_ESTAB_COUNTDOWN / 2U) - 1U));
 
 			/* Force both central and peripheral when close to
 			 * supervision timeout.
 			 */
-			if (conn->supervision_expire <= 6U) {
-				force_lll = 1U;
+			if ((IS_ENABLED(CONFIG_BT_PERIPHERAL) &&
+			     (lll->role == BT_HCI_ROLE_PERIPHERAL) && is_instant_pass_stopgap) ||
+			    (conn->supervision_expire <= CONN_ESTAB_COUNTDOWN)) {
+#if defined(CONFIG_BT_PERIPHERAL)
+				if ((lll->role == BT_HCI_ROLE_PERIPHERAL) &&
+				    (latency_event != lll->latency) &&
+				    (lll->forced != 0U)) {
+					periph_latency_bust(conn, latency_event);
+				}
+#endif /* CONFIG_BT_PERIPHERAL */
 
 				force = 1U;
+				force_lll = 1U;
 			}
+
 #if defined(CONFIG_BT_CTLR_CONN_RANDOM_FORCE)
 			/* use randomness to force peripheral role when anchor
 			 * points are being missed.
 			 */
-			else if (lll->role) {
-				if (latency_event) {
+			else if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+				if (latency_event != lll->latency) {
+					if (lll->forced != 0U) {
+						periph_latency_bust(conn, latency_event);
+					}
+
 					force = 1U;
+					force_lll = 1U;
 				} else {
 					force = conn->periph.force & 0x01;
 
@@ -1206,10 +1953,13 @@ void ull_conn_done(struct node_rx_event_done *done)
 					conn->periph.force >>= 1U;
 					if (force) {
 						conn->periph.force |= BIT(31);
+
+						force_lll = 1U;
 					}
 				}
 			}
 #endif /* CONFIG_BT_CTLR_CONN_RANDOM_FORCE */
+
 		} else {
 			conn_cleanup(conn, BT_HCI_ERR_CONN_TIMEOUT);
 
@@ -1317,14 +2067,38 @@ void ull_conn_done(struct node_rx_event_done *done)
 	}
 #endif /* CONFIG_BT_CTLR_CONN_RSSI_EVENT */
 
+	if (lll_chan_metrics_is_notify()) {
+		struct node_rx_pdu *rx;
+
+		rx = ll_pdu_rx_alloc();
+		if (rx) {
+			(void)lll_chan_metrics_notify_clear();
+
+			/* Prepare the rx packet structure */
+			rx->hdr.type = NODE_RX_TYPE_CHAN_METRICS;
+			rx->hdr.handle = NODE_RX_HANDLE_INVALID;
+
+			/* enqueue chan metrics structure into queue */
+			ll_rx_put_sched(rx->hdr.link, rx);
+		}
+	}
+
 	/* check if latency needs update */
 	lazy = 0U;
-	if ((force) || (latency_event != lll->latency_event)) {
+	if ((force) || (lazy_upd != 0U) || (latency_event != lll->latency_event)) {
 		lazy = lll->latency_event + 1U;
 	}
 
 #if defined(CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE)
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH) || defined(CONFIG_BT_CTLR_PHY)
+	/* Low latency connection intervals reserve only the event overhead,
+	 * refer to ull_conn_update_apply(), hence no event length update.
+	 */
+	if (lll_conn_interval_is_low_lat(lll) ||
+	    (lll_conn_interval_us(lll) < CONN_INT_MIN_US)) {
+		lll->evt_len_upd = 0U;
+	}
+
 	if (lll->evt_len_upd) {
 		uint32_t ready_delay, rx_time, tx_time, ticks_slot, slot_us;
 
@@ -1371,8 +2145,15 @@ void ull_conn_done(struct node_rx_event_done *done)
 		slot_us += lll->tifs_rx_us + (EVENT_CLOCK_JITTER_US << 1);
 		slot_us += ready_delay;
 
+#if defined(CONFIG_BT_PERIPHERAL)
+		if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+			slot_us += lll->periph.window_widening_periodic_us << 1U;
+			slot_us += EVENT_JITTER_US << 1U;
+		}
+#endif /* CONFIG_BT_PERIPHERAL */
+
 		if (IS_ENABLED(CONFIG_BT_CTLR_EVENT_OVERHEAD_RESERVE_MAX) ||
-		    !conn->lll.role) {
+		    (lll->role == BT_HCI_ROLE_CENTRAL)) {
 			slot_us += EVENT_OVERHEAD_START_US + EVENT_OVERHEAD_END_US;
 		}
 
@@ -1396,7 +2177,15 @@ void ull_conn_done(struct node_rx_event_done *done)
 	    lazy || force) {
 		uint8_t ticker_id = TICKER_ID_CONN_BASE + lll->handle;
 		struct ll_conn *conn_ll = lll->hdr.parent;
+		ticker_op_func op_cb = ticker_update_conn_op_cb;
 		uint32_t ticker_status;
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT) && defined(CONFIG_BT_PERIPHERAL)
+		if ((lll->role == BT_HCI_ROLE_PERIPHERAL) &&
+		    (conn_ll->periph.ww_comp == PERIPH_WW_COMP_PENDING)) {
+			op_cb = ticker_update_conn_drift_op_cb;
+		}
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT && CONFIG_BT_PERIPHERAL */
 
 		/* Call to ticker_update can fail under the race
 		 * condition where in the peripheral role is being stopped but
@@ -1410,11 +2199,18 @@ void ull_conn_done(struct node_rx_event_done *done)
 					      ticks_drift_plus, ticks_drift_minus,
 					      ticks_slot_plus, ticks_slot_minus,
 					      lazy, force,
-					      ticker_update_conn_op_cb,
+					      op_cb,
 					      conn_ll);
 		LL_ASSERT_ERR((ticker_status == TICKER_STATUS_SUCCESS) ||
 			      (ticker_status == TICKER_STATUS_BUSY) ||
 			      ((void *)conn_ll == ull_disable_mark_get()));
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT) && defined(CONFIG_BT_PERIPHERAL)
+	} else if ((lll->role == BT_HCI_ROLE_PERIPHERAL) &&
+		   (conn->periph.ww_comp == PERIPH_WW_COMP_PENDING)) {
+		/* No ticker compensation, next prepared event removes the window widening */
+		conn->periph.ww_comp = PERIPH_WW_COMP_APPLIED;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT && CONFIG_BT_PERIPHERAL */
 	}
 }
 
@@ -1598,12 +2394,24 @@ void ull_conn_tx_ack(uint16_t handle, memq_link_t *link, struct node_tx *tx)
 	ll_tx_ack_put(handle, tx);
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+uint16_t ull_conn_lll_hdt_max_tx_sum_get(struct lll_conn *lll)
+{
+	const struct ll_conn *conn = HDR_LLL2ULL(lll);
+
+	/* Peer Max_ACL_RX_Octets_Per_Packet, 0 when not known */
+	return conn->llcp.hdt_cfg.max_acl_rx_octets;
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 {
 	uint16_t max_tx_octets;
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
 #if defined(CONFIG_BT_CTLR_PHY)
+	uint16_t eff_tx_octets;
+
 	switch (lll->phy_tx_time) {
 	default:
 	case PHY_1M:
@@ -1621,6 +2429,27 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 		 */
 		max_tx_octets = (lll->dle.eff.max_tx_time >> 2) - 11;
 		break;
+
+#if defined(CONFIG_BT_CTLR_PHY_4M)
+	case PHY_4M:
+		/* 4M PHY, 1us = 4 bits, hence divide by 2.
+		 * Deduct 11 bytes for preamble (2), access address (4),
+		 * header (2), and CRC (3).
+		 */
+		max_tx_octets = (lll->dle.eff.max_tx_time >> 1) - 11;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_4M */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	case PHY_HDT:
+		/* LE HDT PHY emulated using the LE 2M PHY, deduct the LE 2M
+		 * PHY packet overhead and the LE HDT PHY Control Header,
+		 * Initial Portion and CRC-32.
+		 */
+		max_tx_octets = (lll->dle_hdt.eff.max_tx_time >> 2) - 11 -
+				PDU_HDT_OVERHEAD_SIZE;
+		break;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if defined(CONFIG_BT_CTLR_PHY_CODED)
 	case PHY_CODED:
@@ -1656,8 +2485,34 @@ uint16_t ull_conn_lll_max_tx_octets_get(struct lll_conn *lll)
 	}
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 
-	if (max_tx_octets > lll->dle.eff.max_tx_octets) {
-		max_tx_octets = lll->dle.eff.max_tx_octets;
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Called in LLL context, use the PHY of the current connection event */
+	if (LLL_CONN_PHY_TX_HDT(lll) &&
+	    (max_tx_octets > PDU_HDT_EMU_PAYLOAD_SIZE_MAX)) {
+		max_tx_octets = PDU_HDT_EMU_PAYLOAD_SIZE_MAX;
+	}
+
+	/* Peer Max_ACL_RX_Octets_Per_Packet, also the limit of a payload */
+	if (LLL_CONN_PHY_TX_HDT(lll)) {
+		const struct ll_conn *conn = HDR_LLL2ULL(lll);
+		uint16_t peer_max_rx_octets = conn->llcp.hdt_cfg.max_acl_rx_octets;
+
+		if ((peer_max_rx_octets != 0U) && (max_tx_octets > peer_max_rx_octets)) {
+			max_tx_octets = peer_max_rx_octets;
+		}
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	eff_tx_octets = lll->dle.eff.max_tx_octets;
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (lll->phy_tx == PHY_HDT) {
+		eff_tx_octets = lll->dle_hdt.eff.max_tx_octets;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	if (max_tx_octets > eff_tx_octets) {
+		max_tx_octets = eff_tx_octets;
 	}
 
 #else /* !CONFIG_BT_CTLR_PHY */
@@ -1716,6 +2571,11 @@ static int init_reset(void)
 	/* Initialize the DLE defaults */
 	default_tx_octets = PDU_DC_PAYLOAD_SIZE_MIN;
 	default_tx_time = PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, PHY_1M);
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	default_hdt_tx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	default_hdt_tx_time = PDU_HDT_DLE_TIME_DFLT;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
 
 #if defined(CONFIG_BT_CTLR_PHY)
@@ -1732,6 +2592,21 @@ static int init_reset(void)
 	default_phy_tx |= PHY_CODED;
 	default_phy_rx |= PHY_CODED;
 #endif /* CONFIG_BT_CTLR_PHY_CODED */
+
+#if defined(CONFIG_BT_CTLR_PHY_4M)
+	default_phy_tx |= PHY_4M;
+	default_phy_rx |= PHY_4M;
+#endif /* CONFIG_BT_CTLR_PHY_4M */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	default_phy_tx |= PHY_HDT;
+	default_phy_rx |= PHY_HDT;
+
+	/* HCI_LE_Set_HDT_Default_Parameters defaults */
+	default_hdt_rates = PDU_HDT_RATE_MASK;
+	default_hdt_mic_64 = 0U;
+	default_hdt_pkt_fmt = BT_HCI_LE_HDT_PF_ANY;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 #endif /* CONFIG_BT_CTLR_PHY */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_RECEIVER)
@@ -1790,6 +2665,20 @@ static void ticker_update_conn_op_cb(uint32_t status, void *param)
 		      (param == ull_update_mark_get()) ||
 		      (param == ull_disable_mark_get()));
 }
+
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT) && defined(CONFIG_BT_PERIPHERAL)
+static void ticker_update_conn_drift_op_cb(uint32_t status, void *param)
+{
+	struct ll_conn *conn = param;
+
+	ticker_update_conn_op_cb(status, param);
+
+	/* Ticker expiries from here on are drift compensated */
+	if ((status == TICKER_STATUS_SUCCESS) && (conn->periph.ww_comp == PERIPH_WW_COMP_PENDING)) {
+		conn->periph.ww_comp = PERIPH_WW_COMP_APPLIED;
+	}
+}
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT && CONFIG_BT_PERIPHERAL */
 
 static void ticker_stop_conn_op_cb(uint32_t status, void *param)
 {
@@ -2173,6 +3062,7 @@ static int empty_data_start_release(struct ll_conn *conn, struct node_tx *tx)
 static uint8_t force_md_cnt_calc(struct lll_conn *lll_connection, uint32_t tx_rate)
 {
 	uint32_t time_incoming, time_outgoing;
+	uint32_t tifs_us;
 	uint8_t force_md_cnt;
 	uint8_t phy_flags;
 	uint8_t mic_size;
@@ -2192,12 +3082,17 @@ static uint8_t force_md_cnt_calc(struct lll_conn *lll_connection, uint32_t tx_ra
 	mic_size = 0U;
 #endif /* !CONFIG_BT_CTLR_LE_ENC */
 
+	/* Use the frame spaces of the connection, these can be updated by the Frame Space
+	 * Update procedure.
+	 */
+	tifs_us = lll_connection->tifs_tx_us + lll_connection->tifs_rx_us;
+
 	time_incoming = (LL_LENGTH_OCTETS_TX_MAX << 3) *
 			1000000UL / tx_rate;
 	time_outgoing = PDU_DC_US(LL_LENGTH_OCTETS_TX_MAX, mic_size, phy,
 				  phy_flags) +
 			PDU_DC_US(0U, 0U, phy, PHY_FLAGS_S8) +
-			(EVENT_IFS_US << 1);
+			tifs_us;
 
 	force_md_cnt = 0U;
 	if (time_incoming > time_outgoing) {
@@ -2205,8 +3100,7 @@ static uint8_t force_md_cnt_calc(struct lll_conn *lll_connection, uint32_t tx_ra
 		uint32_t time_keep_alive;
 
 		delta = (time_incoming << 1) - time_outgoing;
-		time_keep_alive = (PDU_DC_US(0U, 0U, phy, PHY_FLAGS_S8) +
-				   EVENT_IFS_US) << 1;
+		time_keep_alive = (PDU_DC_US(0U, 0U, phy, PHY_FLAGS_S8) << 1) + tifs_us;
 		force_md_cnt = (delta + (time_keep_alive - 1)) /
 			       time_keep_alive;
 		LOG_DBG("Time: incoming= %u, expected outgoing= %u, delta= %u, "
@@ -2325,16 +3219,15 @@ static void ull_conn_update_ticker(struct ll_conn *conn,
 
 void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_t win_size,
 				uint32_t win_offset_us, uint16_t interval, uint16_t latency,
-				uint16_t timeout, uint16_t instant)
+				uint16_t timeout, uint16_t instant, uint8_t interval_sci)
 {
-	uint16_t conn_interval_unit_old;
 	uint16_t conn_interval_unit_new;
 	uint32_t ticks_win_offset = 0U;
 	uint32_t conn_interval_old_us;
 	uint32_t conn_interval_new_us;
 	uint32_t ticks_slot_overhead;
-	uint16_t conn_interval_old;
 	uint16_t conn_interval_new;
+	uint32_t conn_win_unit_us;
 	uint32_t conn_interval_us;
 	uint32_t ticks_at_expire;
 	uint16_t instant_latency;
@@ -2355,46 +3248,97 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 	ticks_at_expire = conn->llcp.prep.ticks_at_expire;
 
 #if defined(CONFIG_BT_CTLR_PHY)
-	ready_delay_us = lll_radio_tx_ready_delay_get(lll->phy_tx,
-						      lll->phy_flags);
+	ready_delay_us =
+		(lll->role) ?
+		lll_radio_rx_ready_delay_get(lll->phy_rx, PHY_FLAGS_S8) :
+		lll_radio_tx_ready_delay_get(lll->phy_tx, lll->phy_flags);
 #else
-	ready_delay_us = lll_radio_tx_ready_delay_get(0U, 0U);
+	ready_delay_us =
+		(lll->role) ?
+		lll_radio_rx_ready_delay_get(0U, 0U) :
+		lll_radio_tx_ready_delay_get(0U, 0U);
 #endif
 
 	/* compensate for instant_latency due to laziness */
-	if (lll->interval >= BT_HCI_LE_INTERVAL_MIN) {
-		conn_interval_old = instant_latency * lll->interval;
-		conn_interval_unit_old = CONN_INT_UNIT_US;
-	} else {
-		conn_interval_old = instant_latency * (lll->interval + 1U);
-		conn_interval_unit_old = CONN_LOW_LAT_INT_UNIT_US;
-	}
+	conn_interval_old_us = (uint32_t)instant_latency * lll_conn_interval_us(lll);
 
-	if (interval >= BT_HCI_LE_INTERVAL_MIN) {
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+	/* Shorter Connection Intervals use 125 us units for the interval and window offset;
+	 * the peripheral uses a window of one unit at the instant.
+	 */
+	conn_win_unit_us = (interval_sci != 0U) ? CONN_SCI_INT_UNIT_US : CONN_INT_UNIT_US;
+#else /* !CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+	ARG_UNUSED(interval_sci);
+	conn_win_unit_us = CONN_INT_UNIT_US;
+#endif /* !CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
+
+	if (IS_ENABLED(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS) && (interval_sci != 0U)) {
+		conn_interval_new = interval;
+		conn_interval_unit_new = CONN_SCI_INT_UNIT_US;
+	} else if (interval >= BT_HCI_LE_INTERVAL_MIN) {
+		conn_interval_new = interval;
+		conn_interval_unit_new = CONN_INT_UNIT_US;
+	} else {
+		conn_interval_new = interval + 1U;
+		conn_interval_unit_new = CONN_LOW_LAT_INT_UNIT_US;
+	}
+	conn_interval_us = (uint32_t)conn_interval_new * conn_interval_unit_new;
+
+	if ((IS_ENABLED(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS) && (interval_sci != 0U)) ||
+	    (interval >= BT_HCI_LE_INTERVAL_MIN)) {
 		uint16_t max_tx_time;
 		uint16_t max_rx_time;
 		uint32_t slot_us;
 
-		conn_interval_new = interval;
-		conn_interval_unit_new = CONN_INT_UNIT_US;
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+		/* Frame spaces negotiated on the connection are kept, frame spaces used by a
+		 * low latency connection interval are reset to default.
+		 */
+		if (lll_conn_interval_is_low_lat(lll)) {
+			ull_fsu_init(conn, EVENT_IFS_DEFAULT_US);
+		}
+		ull_fsu_tifs_set(conn);
+#else /* !CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 		lll->tifs_tx_us = EVENT_IFS_DEFAULT_US;
 		lll->tifs_rx_us = EVENT_IFS_DEFAULT_US;
 		lll->tifs_hcto_us = EVENT_IFS_DEFAULT_US;
+#endif /* !CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH) && \
 	defined(CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE)
+#if defined(CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX)
 		max_tx_time = lll->dle.eff.max_tx_time;
 		max_rx_time = lll->dle.eff.max_rx_time;
+#else /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
+#if defined(CONFIG_BT_CTLR_PHY)
+		max_tx_time = PDU_MAX_US(0U, 0U, lll->phy_tx);
+		max_rx_time = PDU_MAX_US(0U, 0U, lll->phy_rx);
+#else /* !CONFIG_BT_CTLR_PHY */
+		max_tx_time = PDU_MAX_US(0U, 0U, PHY_1M);
+		max_rx_time = PDU_MAX_US(0U, 0U, PHY_1M);
+#endif /* !CONFIG_BT_CTLR_PHY */
+#endif /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
 
 #else /* !CONFIG_BT_CTLR_DATA_LENGTH ||
        * !CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE
        */
+#if defined(CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX)
 		max_tx_time = PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, PHY_1M);
 		max_rx_time = PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, PHY_1M);
+#else /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
+		max_tx_time = PDU_MAX_US(0U, 0U, PHY_1M);
+		max_rx_time = PDU_MAX_US(0U, 0U, PHY_1M);
+#endif /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
+
 #if defined(CONFIG_BT_CTLR_PHY)
+#if defined(CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX)
 		max_tx_time = MAX(max_tx_time, PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, lll->phy_tx));
 		max_rx_time = MAX(max_rx_time, PDU_DC_MAX_US(PDU_DC_PAYLOAD_SIZE_MIN, lll->phy_rx));
-#endif /* !CONFIG_BT_CTLR_PHY */
+#else /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
+		max_tx_time = PDU_MAX_US(0U, 0U, lll->phy_tx);
+		max_rx_time = PDU_MAX_US(0U, 0U, lll->phy_rx);
+#endif /* !CONFIG_BT_CTLR_PERIPHERAL_RESERVE_MAX */
+#endif /* CONFIG_BT_CTLR_PHY */
 #endif /* !CONFIG_BT_CTLR_DATA_LENGTH ||
 	* !CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE
 	*/
@@ -2404,31 +3348,50 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 		slot_us += lll->tifs_rx_us + (EVENT_CLOCK_JITTER_US << 1);
 		slot_us += ready_delay_us;
 
+#if defined(CONFIG_BT_PERIPHERAL)
+		if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
+			slot_us += lll->periph.window_widening_periodic_us << 1U;
+			slot_us += EVENT_JITTER_US << 1U;
+		}
+#endif /* CONFIG_BT_PERIPHERAL */
+
 		if (IS_ENABLED(CONFIG_BT_CTLR_EVENT_OVERHEAD_RESERVE_MAX) ||
 		    (lll->role == BT_HCI_ROLE_CENTRAL)) {
 			slot_us += EVENT_OVERHEAD_START_US + EVENT_OVERHEAD_END_US;
 		}
 
-		conn->ull.ticks_slot = HAL_TICKER_US_TO_TICKS_CEIL(slot_us);
-
+		if (conn_interval_us < CONN_INT_MIN_US) {
+			/* Shorter connection intervals reserve only the processing overhead, as
+			 * for low latency connection intervals, on overlap the is_abort_cb
+			 * mechanism will ensure to continue the event so as to not loose anchor
+			 * point sync. Limit the reservation to the connection interval so that the
+			 * ticker does not skip the next connection event as overlapping with the
+			 * reservation of the current connection event.
+			 */
+			conn->ull.ticks_slot =
+				MIN(HAL_TICKER_US_TO_TICKS_CEIL(EVENT_OVERHEAD_RESUME_US +
+								ready_delay_us),
+				    HAL_TICKER_US_TO_TICKS(conn_interval_us));
+		} else {
+			conn->ull.ticks_slot = HAL_TICKER_US_TO_TICKS_CEIL(slot_us);
+		}
 	} else {
-		conn_interval_new = interval + 1U;
-		conn_interval_unit_new = CONN_LOW_LAT_INT_UNIT_US;
 		lll->tifs_tx_us = CONFIG_BT_CTLR_EVENT_IFS_LOW_LAT_US;
 		lll->tifs_rx_us = CONFIG_BT_CTLR_EVENT_IFS_LOW_LAT_US;
 		lll->tifs_hcto_us = CONFIG_BT_CTLR_EVENT_IFS_LOW_LAT_US;
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+		ull_fsu_init(conn, CONFIG_BT_CTLR_EVENT_IFS_LOW_LAT_US);
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 		/* Reserve only the processing overhead, on overlap the
 		 * is_abort_cb mechanism will ensure to continue the event so
 		 * as to not loose anchor point sync.
 		 */
 		conn->ull.ticks_slot =
-			HAL_TICKER_US_TO_TICKS_CEIL(EVENT_OVERHEAD_START_US);
+			HAL_TICKER_US_TO_TICKS_CEIL(EVENT_OVERHEAD_RESUME_US + ready_delay_us);
 	}
 
-	conn_interval_us = conn_interval_new * conn_interval_unit_new;
 	periodic_us = conn_interval_us;
 
-	conn_interval_old_us = conn_interval_old * conn_interval_unit_old;
 	latency_upd = DIV_ROUND_UP(conn_interval_old_us, conn_interval_us);
 	conn_interval_new_us = latency_upd * conn_interval_us;
 	if (conn_interval_new_us > conn_interval_old_us) {
@@ -2476,10 +3439,28 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 			DIV_ROUND_UP(((lll_clock_ppm_local_get() +
 					   lll_clock_ppm_get(conn->periph.sca)) *
 					  conn_interval_us), 1000000U);
-		lll->periph.window_widening_max_us = (conn_interval_us >> 1U) - EVENT_IFS_US;
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+		lll->periph.window_widening_periodic_ns =
+			DIV_ROUND_UP(((lll_clock_ppm_local_get() +
+					   lll_clock_ppm_get(conn->periph.sca)) *
+					  conn_interval_us), 1000U);
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+		/* Shorter connection intervals can be shorter than twice the default frame
+		 * space, then use the frame space in use on the connection so as to not underflow
+		 * and have an unbounded window widening that would receive the Central's PDU of a
+		 * later connection event.
+		 */
+		if ((conn_interval_us >> 1U) > EVENT_IFS_US) {
+			lll->periph.window_widening_max_us = (conn_interval_us >> 1U) -
+							     EVENT_IFS_US;
+		} else {
+			lll->periph.window_widening_max_us =
+				(conn_interval_us >> 1U) - MIN(lll->tifs_rx_us,
+							       (conn_interval_us >> 1U));
+		}
 
 		/* Use requested window size for anchor point at instant, until successful sync */
-		lll->periph.window_size_prepare_us = win_size * CONN_INT_UNIT_US;
+		lll->periph.window_size_prepare_us = win_size * conn_win_unit_us;
 
 		/* Accumulated new window widening for latency events */
 		lll->periph.window_widening_prepare_us += lll->periph.window_widening_periodic_us *
@@ -2493,11 +3474,20 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 					lll->periph.window_widening_periodic_us * latency_upd);
 
 		/* Window Offset */
-		ticks_win_offset = HAL_TICKER_US_TO_TICKS((win_offset_us / CONN_INT_UNIT_US) *
-							  CONN_INT_UNIT_US);
+		ticks_win_offset = HAL_TICKER_US_TO_TICKS((win_offset_us / conn_win_unit_us) *
+							  conn_win_unit_us);
 
 		/* Periodic interval considering window widening */
 		periodic_us -= lll->periph.window_widening_periodic_us;
+
+		/* Limit the reservation of shorter connection intervals to the periodic interval
+		 * considering window widening, otherwise the ticker skips every other connection
+		 * event as overlapping with the reservation of the previous connection event.
+		 */
+		if (conn_interval_us < CONN_INT_MIN_US) {
+			conn->ull.ticks_slot = MIN(conn->ull.ticks_slot,
+						   HAL_TICKER_US_TO_TICKS(periodic_us));
+		}
 
 		break;
 #endif /* CONFIG_BT_PERIPHERAL */
@@ -2519,7 +3509,25 @@ void ull_conn_update_parameters(struct ll_conn *conn, uint8_t is_cu_proc, uint8_
 		break;
 	}
 
+#if defined(CONFIG_BT_CTLR_SUBRATING)
+	/* A connection interval change invalidates the negotiated subrating: its
+	 * supervision-timeout/skip bound was validated against the old interval.
+	 * Reset to factor 1 (no subrating); the Host can re-negotiate.
+	 */
+	if ((lll->interval != interval) ||
+	    (lll_conn_interval_is_sci(lll) != (interval_sci != 0U))) {
+		conn->subrate.factor = 1U;
+		conn->subrate.base_event = 0U;
+		conn->subrate.continuation_number = 0U;
+		conn->subrate.peripheral_latency = 0U;
+		conn->subrate.cont_num_left = 0U;
+	}
+#endif /* CONFIG_BT_CTLR_SUBRATING */
+
 	lll->interval = interval;
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+	lll->interval_sci = (interval_sci != 0U);
+#endif /* CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS */
 	lll->latency = latency;
 
 	conn->supervision_timeout = timeout;
@@ -2559,19 +3567,19 @@ void ull_conn_update_peer_sca(struct ll_conn *conn)
 	lll = &conn->lll;
 
 	/* calculate the window widening and interval */
-	if (lll->interval >= BT_HCI_LE_INTERVAL_MIN) {
-		conn_interval_us = lll->interval *
-				   CONN_INT_UNIT_US;
-	} else {
-		conn_interval_us = (lll->interval + 1U) *
-				   CONN_LOW_LAT_INT_UNIT_US;
-	}
+	conn_interval_us = lll_conn_interval_us(lll);
 	periodic_us = conn_interval_us;
 
 	lll->periph.window_widening_periodic_us =
 		DIV_ROUND_UP(((lll_clock_ppm_local_get() +
 				   lll_clock_ppm_get(conn->periph.sca)) *
 				  conn_interval_us), 1000000U);
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	lll->periph.window_widening_periodic_ns =
+		DIV_ROUND_UP(((lll_clock_ppm_local_get() +
+				   lll_clock_ppm_get(conn->periph.sca)) *
+				  conn_interval_us), 1000U);
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 	periodic_us -= lll->periph.window_widening_periodic_us;
 
@@ -2582,12 +3590,32 @@ void ull_conn_update_peer_sca(struct ll_conn *conn)
 }
 #endif /* CONFIG_BT_PERIPHERAL */
 
-void ull_conn_chan_map_set(struct ll_conn *conn, const uint8_t chm[5])
+void ull_conn_chan_map_set(struct ll_conn *conn, const uint8_t chm[5], uint16_t instant)
 {
 	struct lll_conn *lll = &conn->lll;
 
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	/* Connection events up to the instant may already be enqueued in the LLL pipeline,
+	 * LLL uses the new channel map from the instant onwards.
+	 */
+	memcpy(lll->data_chan_map_upd, chm, sizeof(lll->data_chan_map_upd));
+	lll->data_chan_count_upd = util_ones_count_get(lll->data_chan_map_upd,
+						       sizeof(lll->data_chan_map_upd));
+	lll->data_chan_map_instant = instant;
+	cpu_dmb();
+	lll->data_chan_map_req++;
+
+#else /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+	ARG_UNUSED(instant);
+
 	memcpy(lll->data_chan_map, chm, sizeof(lll->data_chan_map));
 	lll->data_chan_count = util_ones_count_get(lll->data_chan_map, sizeof(lll->data_chan_map));
+#endif /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+
+	/* Channels excluded by a peer Central are reported as bad channels */
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && (lll->role == BT_HCI_ROLE_PERIPHERAL)) {
+		lll_chan_metrics_chan_map_set(chm);
+	}
 }
 
 #if defined(CONFIG_BT_CTLR_DATA_LENGTH)
@@ -2734,6 +3762,145 @@ uint8_t ull_dle_update_eff_tx(struct ll_conn *conn)
 	return dle_changed;
 }
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+static uint8_t dle_hdt_update_eff_rx(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t eff_rx_octets;
+	uint16_t eff_rx_time;
+	uint8_t dle_changed;
+
+	eff_rx_octets = MAX(MIN(lll->dle_hdt.local.max_rx_octets,
+				lll->dle_hdt.remote.max_tx_octets), PDU_HDT_DLE_OCTETS_MIN);
+	eff_rx_time = MAX(MIN(lll->dle_hdt.local.max_rx_time, lll->dle_hdt.remote.max_tx_time),
+			  PDU_HDT_DLE_TIME_MIN);
+
+	dle_changed = ((eff_rx_octets != lll->dle_hdt.eff.max_rx_octets) ||
+		       (eff_rx_time != lll->dle_hdt.eff.max_rx_time)) ? 1U : 0U;
+
+	lll->dle_hdt.eff.max_rx_octets = eff_rx_octets;
+	lll->dle_hdt.eff.max_rx_time = eff_rx_time;
+
+	return dle_changed;
+}
+
+static uint8_t dle_hdt_update_eff_tx(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t eff_tx_octets;
+	uint16_t eff_tx_time;
+	uint8_t dle_changed;
+
+	eff_tx_octets = MAX(MIN(lll->dle_hdt.local.max_tx_octets,
+				lll->dle_hdt.remote.max_rx_octets), PDU_HDT_DLE_OCTETS_MIN);
+	eff_tx_time = MAX(MIN(lll->dle_hdt.local.max_tx_time, lll->dle_hdt.remote.max_rx_time),
+			  PDU_HDT_DLE_TIME_MIN);
+
+	dle_changed = ((eff_tx_octets != lll->dle_hdt.eff.max_tx_octets) ||
+		       (eff_tx_time != lll->dle_hdt.eff.max_tx_time)) ? 1U : 0U;
+
+	lll->dle_hdt.eff.max_tx_octets = eff_tx_octets;
+	lll->dle_hdt.eff.max_tx_time = eff_tx_time;
+
+	return dle_changed;
+}
+
+/* Local LE HDT PHY data length values, limited by the emulated payload size,
+ * the Data PDU buffer sizes and the air time of the payload at the lowest rate
+ * supported by the radio.
+ */
+static void dle_hdt_local_trim(uint16_t *octets, uint16_t *time, uint16_t octets_max)
+{
+	const uint8_t ri = find_lsb_set(radio_hdt_rates_get());
+
+	*octets = CLAMP(*octets, PDU_HDT_DLE_OCTETS_MIN,
+			MIN(octets_max, PDU_HDT_EMU_PAYLOAD_SIZE_MAX));
+	*time = CLAMP(*time, PDU_HDT_DLE_TIME_MIN,
+		      MAX(MIN(radio_hdt_time_get(*octets, ri), PDU_HDT_DLE_TIME_MAX),
+			  PDU_HDT_DLE_TIME_MIN));
+}
+
+void ull_dle_hdt_local_tx_update(struct ll_conn *conn, uint16_t tx_octets, uint16_t tx_time)
+{
+	dle_hdt_local_trim(&tx_octets, &tx_time, LL_LENGTH_OCTETS_TX_MAX);
+
+	conn->lll.dle_hdt.local.max_tx_octets = tx_octets;
+	conn->lll.dle_hdt.local.max_tx_time = tx_time;
+}
+
+static void dle_hdt_init(struct ll_conn *conn)
+{
+	struct lll_conn *lll = &conn->lll;
+	uint16_t rx_octets = UINT16_MAX;
+	uint16_t rx_time = UINT16_MAX;
+
+	/* Host suggested Tx values, locally supported maximum Rx values */
+	ull_dle_hdt_local_tx_update(conn, default_hdt_tx_octets, default_hdt_tx_time);
+	dle_hdt_local_trim(&rx_octets, &rx_time, LL_LENGTH_OCTETS_RX_MAX);
+	lll->dle_hdt.local.max_rx_octets = rx_octets;
+	lll->dle_hdt.local.max_rx_time = rx_time;
+
+	/* Remote values default to refConnDflt, Core v7.0 Vol 6, Part B, 4.5.10 */
+	lll->dle_hdt.remote.max_tx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	lll->dle_hdt.remote.max_rx_octets = PDU_HDT_DLE_OCTETS_DFLT;
+	lll->dle_hdt.remote.max_tx_time = PDU_HDT_DLE_TIME_DFLT;
+	lll->dle_hdt.remote.max_rx_time = PDU_HDT_DLE_TIME_DFLT;
+
+	(void)memset(&lll->dle_hdt.eff, 0, sizeof(lll->dle_hdt.eff));
+	(void)dle_hdt_update_eff_rx(conn);
+	(void)dle_hdt_update_eff_tx(conn);
+}
+
+bool ull_dle_hdt_update_required(struct ll_conn *conn)
+{
+	const struct data_pdu_length *local = &conn->lll.dle_hdt.local;
+
+	return (local->max_tx_octets != PDU_HDT_DLE_OCTETS_DFLT) ||
+	       (local->max_rx_octets != PDU_HDT_DLE_OCTETS_DFLT) ||
+	       (local->max_tx_time != PDU_HDT_DLE_TIME_DFLT) ||
+	       (local->max_rx_time != PDU_HDT_DLE_TIME_DFLT);
+}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+uint8_t ull_dle_update_eff_rx_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return dle_hdt_update_eff_rx(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff_rx(conn);
+}
+
+uint8_t ull_dle_update_eff_tx_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		return dle_hdt_update_eff_tx(conn);
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff_tx(conn);
+}
+
+uint8_t ull_dle_update_eff_phy_s(struct ll_conn *conn, uint8_t phy_s)
+{
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	if (phy_s == PDU_LENGTH_PHY_S_HDT) {
+		uint8_t dle_changed;
+
+		/* Note that we must use bitwise or and not logical or */
+		dle_changed = dle_hdt_update_eff_rx(conn);
+		dle_changed |= dle_hdt_update_eff_tx(conn);
+
+		return dle_changed;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	return ull_dle_update_eff(conn);
+}
+
 static void ull_len_data_length_trim(uint16_t *tx_octets, uint16_t *tx_time)
 {
 #if defined(CONFIG_BT_CTLR_PHY_CODED)
@@ -2804,6 +3971,10 @@ void ull_dle_init(struct ll_conn *conn, uint8_t phy)
 	 */
 	(void)ull_dle_update_eff(conn);
 
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	dle_hdt_init(conn);
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
 	/* Check whether the controller should perform a data length update after
 	 * connection is established
 	 */
@@ -2831,6 +4002,161 @@ void ull_conn_default_tx_time_set(uint16_t tx_time)
 	default_tx_time = tx_time;
 }
 #endif /* CONFIG_BT_CTLR_DATA_LENGTH */
+
+#if defined(CONFIG_BT_CTLR_FRAME_SPACE_UPDATE)
+uint8_t ll_fsu_req_send(uint16_t handle, uint16_t fsu_min, uint16_t fsu_max, uint8_t phys,
+			uint16_t spacing_type)
+{
+	struct ll_conn *conn;
+	uint8_t err;
+
+	conn = ll_connected_get(handle);
+	if (conn == NULL) {
+		return BT_HCI_ERR_UNKNOWN_CONN_ID;
+	}
+
+	if (!feature_fsu(conn)) {
+		return BT_HCI_ERR_UNSUPP_REMOTE_FEATURE;
+	}
+
+	err = ull_cp_fsu(conn, fsu_min, fsu_max, phys, spacing_type);
+	if (err != BT_HCI_ERR_SUCCESS) {
+		return err;
+	}
+
+	if (IS_ENABLED(CONFIG_BT_PERIPHERAL) && (conn->lll.role == BT_HCI_ROLE_PERIPHERAL)) {
+		ull_periph_latency_cancel(conn, handle);
+	}
+
+	return BT_HCI_ERR_SUCCESS;
+}
+
+static uint8_t fsu_phy_idx(uint8_t phy)
+{
+#if defined(CONFIG_BT_CTLR_PHY_4M)
+	/* Nordic proprietary 4M PHY uses the 2M PHY frame spaces */
+	if (phy == PHY_4M) {
+		phy = PHY_2M;
+	}
+#endif /* CONFIG_BT_CTLR_PHY_4M */
+
+	/* PHY_1M, PHY_2M and PHY_CODED map to 0, 1 and 2 */
+	return phy >> 1U;
+}
+
+static void fsu_tifs_get(const struct ll_conn *conn, uint16_t *tifs_tx_us, uint16_t *tifs_rx_us)
+{
+	const struct lll_conn_fsu *fsu_tx;
+	const struct lll_conn_fsu *fsu_rx;
+	uint8_t phy_tx;
+	uint8_t phy_rx;
+
+#if defined(CONFIG_BT_CTLR_PHY)
+	phy_tx = conn->lll.phy_tx;
+	phy_rx = conn->lll.phy_rx;
+#else /* !CONFIG_BT_CTLR_PHY */
+	phy_tx = PHY_1M;
+	phy_rx = PHY_1M;
+#endif /* !CONFIG_BT_CTLR_PHY */
+
+	fsu_tx = &conn->lll.fsu.phy[fsu_phy_idx(phy_tx)];
+	fsu_rx = &conn->lll.fsu.phy[fsu_phy_idx(phy_rx)];
+
+	/* T_IFS_ACL_CP is the spacing from a Central packet to a Peripheral packet, i.e. the
+	 * Central receive and the Peripheral transmit spacing. T_IFS_ACL_PC is the spacing from a
+	 * Peripheral packet to a Central packet, i.e. the Central transmit and the Peripheral
+	 * receive spacing.
+	 */
+	if (IS_ENABLED(CONFIG_BT_CENTRAL) && (conn->lll.role == BT_HCI_ROLE_CENTRAL)) {
+		*tifs_tx_us = fsu_tx->ifs_acl_pc_us;
+		*tifs_rx_us = fsu_rx->ifs_acl_cp_us;
+	} else {
+		*tifs_tx_us = fsu_tx->ifs_acl_cp_us;
+		*tifs_rx_us = fsu_rx->ifs_acl_pc_us;
+	}
+}
+
+void ull_fsu_init(struct ll_conn *conn, uint16_t ifs_us)
+{
+	for (uint8_t i = 0U; i < FSU_PHY_COUNT; i++) {
+		conn->lll.fsu.phy[i].ifs_acl_cp_us = ifs_us;
+		conn->lll.fsu.phy[i].ifs_acl_pc_us = ifs_us;
+	}
+}
+
+void ull_fsu_tifs_set(struct ll_conn *conn)
+{
+	uint16_t tifs_tx_us;
+	uint16_t tifs_rx_us;
+
+	fsu_tifs_get(conn, &tifs_tx_us, &tifs_rx_us);
+
+#if defined(CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE) && \
+	(defined(CONFIG_BT_CTLR_DATA_LENGTH) || defined(CONFIG_BT_CTLR_PHY))
+	/* Event time reservation includes the receive frame space */
+	if (conn->lll.tifs_rx_us != tifs_rx_us) {
+		conn->lll.evt_len_upd = 1U;
+	}
+#endif /* CONFIG_BT_CTLR_SLOT_RESERVATION_UPDATE &&
+	* (CONFIG_BT_CTLR_DATA_LENGTH || CONFIG_BT_CTLR_PHY)
+	*/
+
+	conn->lll.tifs_tx_us = tifs_tx_us;
+	conn->lll.tifs_rx_us = tifs_rx_us;
+	conn->lll.tifs_hcto_us = tifs_rx_us;
+}
+
+bool ull_fsu_update_eff(struct ll_conn *conn, uint16_t fsu_us, uint8_t phys,
+			uint16_t spacing_type, bool transition)
+{
+	uint16_t tifs_tx_us;
+	uint16_t tifs_rx_us;
+	bool changed = false;
+
+	for (uint8_t i = 0U; i < FSU_PHY_COUNT; i++) {
+		struct lll_conn_fsu *fsu = &conn->lll.fsu.phy[i];
+
+		if ((phys & BIT(i)) == 0U) {
+			continue;
+		}
+
+		if (((spacing_type & T_IFS_ACL_CP) != 0U) && (fsu->ifs_acl_cp_us != fsu_us)) {
+			fsu->ifs_acl_cp_us = fsu_us;
+			changed = true;
+		}
+
+		if (((spacing_type & T_IFS_ACL_PC) != 0U) && (fsu->ifs_acl_pc_us != fsu_us)) {
+			fsu->ifs_acl_pc_us = fsu_us;
+			changed = true;
+		}
+	}
+
+	/* CIS frame space is used by CISes established after this update */
+	if (IS_ENABLED(CONFIG_BT_CTLR_CONN_ISO) && ((spacing_type & T_IFS_CIS) != 0U) &&
+	    (conn->lll.tifs_cis_us != fsu_us)) {
+		conn->lll.tifs_cis_us = fsu_us;
+		changed = true;
+	}
+
+	if (!transition) {
+		ull_fsu_tifs_set(conn);
+
+		return changed;
+	}
+
+	/* The peer applies the new frame space after it receives the response, keep receiving
+	 * with a window that covers both the current and the new frame space until the response
+	 * has been acknowledged, see ull_fsu_tifs_set().
+	 */
+	fsu_tifs_get(conn, &tifs_tx_us, &tifs_rx_us);
+
+	conn->lll.tifs_tx_us = tifs_tx_us;
+	conn->lll.tifs_hcto_us = MAX(conn->lll.tifs_hcto_us, tifs_rx_us);
+	conn->lll.tifs_rx_us = MIN(conn->lll.tifs_rx_us, tifs_rx_us);
+
+	return changed;
+}
+#endif /* CONFIG_BT_CTLR_FRAME_SPACE_UPDATE */
 
 #if defined(CONFIG_BT_CTLR_SYNC_TRANSFER_SENDER)
 static bool ticker_op_id_match_func(uint8_t ticker_id, uint32_t ticks_slot,

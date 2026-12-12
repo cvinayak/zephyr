@@ -15,13 +15,22 @@ app=tests/bsim/bluetooth/ll/advx \
   conf_overlay=overlay-ticker_expire_info.conf compile
 app=tests/bsim/bluetooth/ll/advx conf_overlay=overlay-scan_aux_use_chains.conf compile
 
-app=tests/bsim/bluetooth/ll/conn conf_file=prj_split.conf compile
+app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_dual_timer.conf compile
+app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_single_timer.conf compile
 app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_1ms.conf compile
+app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_1ms_pllen.conf compile
 app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_tx_defer.conf compile
 app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_privacy.conf compile
 app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_low_lat.conf compile
-app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_single_timer.conf compile
 app=tests/bsim/bluetooth/ll/conn conf_file=prj_split_conn_meta.conf compile
+
+app=tests/bsim/bluetooth/ll/frame_space compile
+app=tests/bsim/bluetooth/ll/frame_space conf_overlay=overlay-tifs_hw.conf compile
+app=tests/bsim/bluetooth/ll/frame_space conf_overlay=overlay-pllen.conf compile
+
+app=tests/bsim/bluetooth/ll/conn_subrate compile
+app=tests/bsim/bluetooth/ll/conn_rate compile
+app=tests/bsim/bluetooth/ll/conn_rate conf_overlay=overlay-pllen.conf compile
 
 app=tests/bsim/bluetooth/ll/bis conf_overlay=overlay-sequential.conf compile
 app=tests/bsim/bluetooth/ll/bis conf_overlay=overlay-interleaved.conf  compile
@@ -46,9 +55,20 @@ app=tests/bsim/bluetooth/ll/edtt/gatt_test_app \
 
 app=tests/bsim/bluetooth/ll/multiple_id compile
 
+app=tests/bsim/bluetooth/ll/bsim_lll/advertiser snippet=bt-ll-bsim \
+  cmake_extra_args=-DCONFIG_BT_CTLR_TEST=y compile
+app=tests/bsim/bluetooth/ll/bsim_lll/advertiser \
+  exe_name=bs_${BOARD_TS}_tests_bsim_bluetooth_ll_bsim_lll_advertiser_prj_conf_nordic_lll compile
+app=tests/bsim/bluetooth/ll/bsim_lll/scanner compile
+app=tests/bsim/bluetooth/ll/bsim_lll/scanner snippet=bt-ll-bsim \
+  exe_name=bs_${BOARD_TS}_tests_bsim_bluetooth_ll_bsim_lll_scanner_prj_conf_bsim_lll compile
+
 app=tests/bsim/bluetooth/ll/throughput compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-no_phy_update.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-notify.conf compile
 app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-notify_simplex.conf compile
+app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-sci.conf compile
+app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-hdt.conf compile
+app=tests/bsim/bluetooth/ll/throughput conf_overlay=overlay-hdt_pf1.conf compile
 
 wait_for_background_jobs

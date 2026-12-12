@@ -214,6 +214,24 @@ struct bt_hci_cmd_hdr {
 #define BT_LE_FEAT_BIT_FRAME_SPACE_UPDATE       65
 #define BT_LE_FEAT_BIT_SHORTER_CONN_INTERVALS   72
 #define BT_LE_FEAT_BIT_SHORTER_CONN_INTERVALS_HOST_SUPP  73
+/** Encryption Key Schedule feature bit */
+#define BT_LE_FEAT_BIT_EKS                      76
+/** High Data Throughput (LE HDT PHY) feature bit */
+#define BT_LE_FEAT_BIT_HDT                      77
+/** Receive HDT6 Rate feature bit */
+#define BT_LE_FEAT_BIT_HDT_RX_HDT6              78
+/** Transmit HDT6 Rate feature bit */
+#define BT_LE_FEAT_BIT_HDT_TX_HDT6              79
+/** Receive HDT7.5 Rate feature bit */
+#define BT_LE_FEAT_BIT_HDT_RX_HDT7_5            80
+/** Transmit HDT7.5 Rate feature bit */
+#define BT_LE_FEAT_BIT_HDT_TX_HDT7_5            81
+/** HDT Packet Format 1 feature bit */
+#define BT_LE_FEAT_BIT_HDT_PACKET_FORMAT1       82
+/** HDT Link Quality Feedback feature bit */
+#define BT_LE_FEAT_BIT_HDT_LINK_QUALITY_FEEDBACK 83
+#define BT_LE_FEAT_BIT_HDT_ISO_BROADCASTER      84
+#define BT_LE_FEAT_BIT_HDT_SYNC_RECEIVER        85
 
 #define BT_LE_FEAT_TEST(feat, n)                (feat[(n) >> 3] & \
 						 BIT((n) & 7))
@@ -304,6 +322,31 @@ struct bt_hci_cmd_hdr {
 						  BT_LE_FEAT_BIT_SHORTER_CONN_INTERVALS)
 #define BT_FEAT_LE_SHORTER_CONN_INTERVALS_HOST_SUPP(feat) BT_LE_FEAT_TEST(feat, \
 						  BT_LE_FEAT_BIT_SHORTER_CONN_INTERVALS_HOST_SUPP)
+
+/** Test if the Encryption Key Schedule feature is supported */
+#define BT_FEAT_LE_EKS(feat)                      BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_EKS)
+/** Test if the High Data Throughput (LE HDT PHY) feature is supported */
+#define BT_FEAT_LE_HDT(feat)                      BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT)
+/** Test if the Receive HDT6 Rate feature is supported */
+#define BT_FEAT_LE_HDT_RX_HDT6(feat)              BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_RX_HDT6)
+/** Test if the Transmit HDT6 Rate feature is supported */
+#define BT_FEAT_LE_HDT_TX_HDT6(feat)              BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_TX_HDT6)
+/** Test if the Receive HDT7.5 Rate feature is supported */
+#define BT_FEAT_LE_HDT_RX_HDT7_5(feat)            BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_RX_HDT7_5)
+/** Test if the Transmit HDT7.5 Rate feature is supported */
+#define BT_FEAT_LE_HDT_TX_HDT7_5(feat)            BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_TX_HDT7_5)
+/** Test if the HDT Packet Format 1 feature is supported */
+#define BT_FEAT_LE_HDT_PACKET_FORMAT1(feat)       BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_PACKET_FORMAT1)
+/** Test if the HDT Link Quality Feedback feature is supported */
+#define BT_FEAT_LE_HDT_LINK_QUALITY_FEEDBACK(feat) BT_LE_FEAT_TEST(feat, \
+						  BT_LE_FEAT_BIT_HDT_LINK_QUALITY_FEEDBACK)
 
 #define BT_FEAT_LE_CIS(feat)            (BT_FEAT_LE_CIS_CENTRAL(feat) | \
 					BT_FEAT_LE_CIS_PERIPHERAL(feat))
@@ -1603,6 +1646,44 @@ struct bt_hci_rp_le_set_data_len {
 	uint16_t handle;
 } __packed;
 
+#define BT_HCI_LE_DATA_LEN_PHYS_GFSK            0x00
+#define BT_HCI_LE_DATA_LEN_PHYS_HDT             0x01
+
+#define BT_HCI_OP_LE_SET_DATA_LEN_V2            BT_OP(BT_OGF_LE, 0x00AA) /* 0x20AA */
+struct bt_hci_cp_le_set_data_len_v2 {
+	uint16_t handle;
+	uint16_t tx_octets;
+	uint16_t tx_time;
+	uint8_t  phys;
+} __packed;
+
+#define BT_HCI_OP_LE_READ_MAX_DATA_LEN_V2       BT_OP(BT_OGF_LE, 0x00B0) /* 0x20B0 */
+struct bt_hci_cp_le_read_max_data_len_v2 {
+	uint8_t  phy;
+} __packed;
+struct bt_hci_rp_le_read_max_data_len_v2 {
+	uint8_t  status;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint16_t max_rx_octets;
+	uint16_t max_rx_time;
+	uint8_t  max_tx_win;
+	uint8_t  max_rx_win;
+	uint16_t max_rx_octets_per_pkt;
+} __packed;
+
+#define BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN_V2   BT_OP(BT_OGF_LE, 0x00B1) /* 0x20B1 */
+struct bt_hci_cp_le_read_default_data_len_v2 {
+	uint8_t  phys;
+} __packed;
+
+#define BT_HCI_OP_LE_WRITE_DEFAULT_DATA_LEN_V2  BT_OP(BT_OGF_LE, 0x00B2) /* 0x20B2 */
+struct bt_hci_cp_le_write_default_data_len_v2 {
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint8_t  phys;
+} __packed;
+
 #define BT_HCI_OP_LE_READ_DEFAULT_DATA_LEN      BT_OP(BT_OGF_LE, 0x0023) /* 0x2023 */
 struct bt_hci_rp_le_read_default_data_len {
 	uint8_t  status;
@@ -1709,6 +1790,8 @@ struct bt_hci_rp_le_read_max_data_len {
 #define BT_HCI_LE_PHY_1M                        0x01
 #define BT_HCI_LE_PHY_2M                        0x02
 #define BT_HCI_LE_PHY_CODED                     0x03
+/** LE HDT PHY */
+#define BT_HCI_LE_PHY_HDT                       0x05
 
 #define BT_HCI_OP_LE_READ_PHY                   BT_OP(BT_OGF_LE, 0x0030) /* 0x2030 */
 struct bt_hci_cp_le_read_phy {
@@ -1727,6 +1810,8 @@ struct bt_hci_rp_le_read_phy {
 #define BT_HCI_LE_PHY_PREFER_1M                 BIT(0)
 #define BT_HCI_LE_PHY_PREFER_2M                 BIT(1)
 #define BT_HCI_LE_PHY_PREFER_CODED              BIT(2)
+/** Prefer the LE HDT PHY */
+#define BT_HCI_LE_PHY_PREFER_HDT                BIT(4)
 
 #define BT_HCI_OP_LE_SET_DEFAULT_PHY            BT_OP(BT_OGF_LE, 0x0031) /* 0x2031 */
 struct bt_hci_cp_le_set_default_phy {
@@ -1738,6 +1823,46 @@ struct bt_hci_cp_le_set_default_phy {
 #define BT_HCI_LE_PHY_CODED_ANY                 0x00
 #define BT_HCI_LE_PHY_CODED_S2                  0x01
 #define BT_HCI_LE_PHY_CODED_S8                  0x02
+#define BT_HCI_LE_PHY_CODED_MASK                0x0003
+#define BT_HCI_LE_PHY_OPT_HDT2                  BIT(2)
+#define BT_HCI_LE_PHY_OPT_HDT3                  BIT(3)
+#define BT_HCI_LE_PHY_OPT_HDT4                  BIT(4)
+#define BT_HCI_LE_PHY_OPT_HDT6                  BIT(5)
+#define BT_HCI_LE_PHY_OPT_HDT7_5                BIT(6)
+#define BT_HCI_LE_PHY_OPT_HDT_MIC_64            BIT(7)
+#define BT_HCI_LE_PHY_OPT_HDT_PF_MASK           (BIT(8) | BIT(9))
+#define BT_HCI_LE_PHY_OPT_HDT_PF_ANY            0x0000
+#define BT_HCI_LE_PHY_OPT_HDT_PF0               BIT(8)
+#define BT_HCI_LE_PHY_OPT_HDT_PF1               BIT(9)
+#define BT_HCI_LE_PHY_OPT_KEY_REFRESH           BIT(10)
+
+/** Prefer the HDT2 rate when transmitting on the LE HDT PHY (PHY_Options bit 2) */
+#define BT_HCI_LE_PHY_OPT_HDT2                  BIT(2)
+/** Prefer the HDT3 rate when transmitting on the LE HDT PHY (PHY_Options bit 3) */
+#define BT_HCI_LE_PHY_OPT_HDT3                  BIT(3)
+/** Prefer the HDT4 rate when transmitting on the LE HDT PHY (PHY_Options bit 4) */
+#define BT_HCI_LE_PHY_OPT_HDT4                  BIT(4)
+/** Prefer the HDT6 rate when transmitting on the LE HDT PHY (PHY_Options bit 5) */
+#define BT_HCI_LE_PHY_OPT_HDT6                  BIT(5)
+/** Prefer the HDT7.5 rate when transmitting on the LE HDT PHY (PHY_Options bit 6) */
+#define BT_HCI_LE_PHY_OPT_HDT7_5                BIT(6)
+/** Prefer a 64-bit MIC on the LE HDT PHY if the connection is encrypted (PHY_Options bit 7) */
+#define BT_HCI_LE_PHY_OPT_HDT_MIC_64            BIT(7)
+
+/** Bit position of the preferred HDT packet format in the PHY_Options parameter (bits 8-9) */
+#define BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_POS 8
+/** Bit mask of the preferred HDT packet format in the PHY_Options parameter (bits 8-9) */
+#define BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_MASK \
+	(BIT_MASK(2) << BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_POS)
+/** No preferred HDT packet format when transmitting on the LE HDT PHY */
+#define BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_ANY (0U << BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_POS)
+/** Prefer HDT packet format 0 when transmitting on the LE HDT PHY */
+#define BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_0   (1U << BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_POS)
+/** Prefer HDT packet format 1 when transmitting on the LE HDT PHY */
+#define BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_1   (2U << BT_HCI_LE_PHY_OPT_HDT_PACKET_FORMAT_POS)
+
+/** Force a key refresh if the local Host issued the command and the connection uses EKS (bit 10) */
+#define BT_HCI_LE_PHY_OPT_HDT_FORCE_KEY_REFRESH BIT(10)
 
 #define BT_HCI_OP_LE_SET_PHY                    BT_OP(BT_OGF_LE, 0x0032) /* 0x2032 */
 struct bt_hci_cp_le_set_phy {
@@ -1746,6 +1871,27 @@ struct bt_hci_cp_le_set_phy {
 	uint8_t   tx_phys;
 	uint8_t   rx_phys;
 	uint16_t  phy_opts;
+} __packed;
+
+#define BT_HCI_LE_HDT_MIC_LEN_64                0x01
+#define BT_HCI_LE_HDT_MIC_LEN_128               0x02
+
+#define BT_HCI_LE_HDT_PF_ANY                    0x00
+#define BT_HCI_LE_HDT_PF0                       0x01
+#define BT_HCI_LE_HDT_PF1                       0x02
+
+#define BT_HCI_LE_HDT_RATE_HDT2                 BIT(0)
+#define BT_HCI_LE_HDT_RATE_HDT3                 BIT(1)
+#define BT_HCI_LE_HDT_RATE_HDT4                 BIT(2)
+#define BT_HCI_LE_HDT_RATE_HDT6                 BIT(3)
+#define BT_HCI_LE_HDT_RATE_HDT7_5               BIT(4)
+#define BT_HCI_LE_HDT_RATE_ALL                  0x001F
+
+#define BT_HCI_OP_LE_SET_HDT_DEFAULT_PARAMS     BT_OP(BT_OGF_LE, 0x00BC) /* 0x20BC */
+struct bt_hci_cp_le_set_hdt_default_params {
+	uint8_t  mic_len;
+	uint8_t  pkt_fmt;
+	uint16_t acl_rates;
 } __packed;
 
 #define BT_HCI_LE_MOD_INDEX_STANDARD            0x00
@@ -2559,6 +2705,7 @@ struct bt_hci_rp_le_read_iso_tx_sync {
 #define BT_HCI_ISO_CIS_ID_VALID_MAX             0xEF
 #define BT_HCI_ISO_MAX_SDU_VALID_MASK           0x0FFF
 #define BT_HCI_ISO_PHY_VALID_MASK               0x07
+#define BT_HCI_ISO_PHY_HDT                      BIT(4)
 #define BT_HCI_ISO_INTERVAL_MIN                 0x0004
 #define BT_HCI_ISO_INTERVAL_MAX                 0x0C80
 
@@ -3841,6 +3988,16 @@ struct bt_hci_evt_le_data_len_change {
 	uint16_t max_rx_time;
 } __packed;
 
+#define BT_HCI_EVT_LE_DATA_LEN_CHANGE_V2        0x39
+struct bt_hci_evt_le_data_len_change_v2 {
+	uint16_t handle;
+	uint16_t max_tx_octets;
+	uint16_t max_tx_time;
+	uint16_t max_rx_octets;
+	uint16_t max_rx_time;
+	uint8_t  phys;
+} __packed;
+
 #define BT_HCI_EVT_LE_P256_PUBLIC_KEY_COMPLETE  0x08
 struct bt_hci_evt_le_p256_public_key_complete {
 	uint8_t status;
@@ -4838,6 +4995,9 @@ struct bt_hci_evt_le_conn_rate_change {
 /** Event mask for LE CS Read Remote Supported Capabilities Complete (v2). */
 #define BT_EVT_MASK_LE_CS_READ_REMOTE_SUPPORTED_CAPABILITIES_COMPLETE_V2 BT_EVT_BIT(55)
 
+/** Event mask for LE Data Length Change (v2). */
+#define BT_EVT_MASK_LE_DATA_LEN_CHANGE_V2       BT_EVT_BIT(56)
+
 /** HCI Error Codes, BT Core Spec v5.4 [Vol 1, Part F]. */
 #define BT_HCI_ERR_SUCCESS                      0x00
 #define BT_HCI_ERR_UNKNOWN_CMD                  0x01
@@ -4909,6 +5069,14 @@ struct bt_hci_evt_le_conn_rate_change {
 #define BT_HCI_ERR_PACKET_TOO_LONG              0x45
 #define BT_HCI_ERR_TOO_LATE                     0x46
 #define BT_HCI_ERR_TOO_EARLY                    0x47
+/** Insufficient Channels. The operation would yield too few physical channels. */
+#define BT_HCI_ERR_INSUFFICIENT_CHANNELS        0x48
+/** Invalid Packet Format. The connection was lost on a packet with an invalid format. */
+#define BT_HCI_ERR_INVALID_PACKET_FORMAT        0x49
+/** Invalid Public Key. The peer provided a public key that is not valid. */
+#define BT_HCI_ERR_INVALID_PUBLIC_KEY           0x4a
+/** Debug Key Not Allowed. The device does not allow the debug key for encryption. */
+#define BT_HCI_ERR_DEBUG_KEY_NOT_ALLOWED        0x4b
 
 #ifdef __cplusplus
 }

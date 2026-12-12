@@ -8,14 +8,25 @@
 #define LLL_CIS_FLUSH_PENDING   1
 #define LLL_CIS_FLUSH_COMPLETE  2
 
+/* Per-CIS channel-selection (PRN) state saved/restored when bouncing
+ * between CISes during interleaved subevent traversal.
+ */
+struct lll_conn_iso_data_chan_interleaved {
+	uint16_t prn_s;      /* Channel PRN state */
+	uint16_t remap_idx;  /* Channel remap index */
+	uint16_t id;         /* data_chan_id for this CIS */
+	uint8_t  chan_use;   /* Current channel in use */
+};
+
 struct lll_conn_iso_stream_rxtx {
 	uint64_t payload_count:39; /* cisPayloadCounter */
 	uint64_t phy_flags:1;      /* S2 or S8 coding scheme */
 	uint64_t max_pdu:8;        /* Maximum PDU size */
 	uint64_t ft:8;             /* Flush timeout (FT) */
 	uint64_t bn:4;             /* Burst number (BN) */
-	uint64_t phy:3;            /* PHY */
-	uint64_t rfu0:1;
+	uint64_t rfu0:4;
+
+	uint8_t phy;              /* PHY, including the LE HDT PHY */
 
 	uint8_t bn_curr:5;        /* Current burst number, which is BN + 1
 				   * once the burst is done, so one bit
@@ -27,6 +38,25 @@ struct lll_conn_iso_stream_rxtx {
 	struct ccm ccm;
 #endif /* CONFIG_BT_CTLR_LE_ENC */
 };
+
+/* Increment the CIS SN and NESN, and the payload numbers used on the LE HDT
+ * PHY.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_SN_INC(cis_lll) \
+	do { \
+		(cis_lll)->sn++; \
+		(cis_lll)->hdt.sn++; \
+	} while (false)
+#define LLL_CIS_NESN_INC(cis_lll) \
+	do { \
+		(cis_lll)->nesn++; \
+		(cis_lll)->hdt.nesn++; \
+	} while (false)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_SN_INC(cis_lll)   ((cis_lll)->sn++)
+#define LLL_CIS_NESN_INC(cis_lll) ((cis_lll)->nesn++)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
 
 struct lll_conn_iso_stream {
 	uint16_t acl_handle;        /* ACL connection handle (for encryption,
@@ -58,7 +88,50 @@ struct lll_conn_iso_stream {
 	uint8_t npi:1;              /* 1 if CIS LLL has Tx-ed Null PDU Indicator */
 	uint8_t flush:2;            /* See states LLL_CIS_FLUSH_XXX */
 	uint8_t active:1;           /* 1 if CIS LLL is active */
+	/* 1 if a ULL prepare of the CIG has counted the CIS event since the CIS
+	 * was set active; a CIS set active between the ULL and LLL prepare of a
+	 * CIG event, or the resume of a preempted CIG event, shall not be
+	 * picked up by that CIG event.
+	 */
+	uint8_t active_prepare:1;
 	uint8_t datapath_ready_rx:1;/* 1 if datapath for RX is ready */
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	struct {
+		/* HDT Packet Address, Access Address in hpa[0..3] and PCA-H in
+		 * hpa[4], used when the CIS is on the LE HDT PHY.
+		 */
+		uint8_t hpa[PDU_HPA_SIZE];
+
+		/* Members written in ULL context. They do not share a storage
+		 * unit with the members written in LLL context.
+		 */
+		/* Rate Indicator of transmitted and received packets, the
+		 * radio PHY is returned by the radio HAL for the Rate
+		 * Indicator.
+		 */
+		uint8_t ri:3;
+		uint8_t ri_rx:3;
+		uint8_t :0;
+		/* Payload window sizes, 1 to 4, packet format 1 is used when
+		 * greater than 1.
+		 */
+		uint8_t win_tx:3;
+		uint8_t win_rx:3;
+		uint8_t :0;
+
+		/* Members written in LLL context */
+		/* CurrentPayloadNumber and ExpectedPayloadNumber, modulo 8 */
+		uint8_t sn:3;
+		uint8_t nesn:3;
+		uint8_t :0;
+
+		/* Invalid Packet Format received, terminate the CIS. Set in LLL
+		 * context and cleared in ULL context.
+		 */
+		uint8_t fmt_err;
+	} hdt;
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
 
 #if !defined(CONFIG_BT_CTLR_JIT_SCHEDULING)
 	/* A CIS LLL is active and prepared in a CIG radio event when ACL instant has passed
@@ -86,6 +159,30 @@ struct lll_conn_iso_stream {
 	memq_link_t *link_tx_free;
 };
 
+/* PHY used to configure the radio, the radio HAL returns the radio PHY of the
+ * LE HDT PHY for the Rate Indicator.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_PHY_TX(cis_lll) (((cis_lll)->tx.phy == PHY_HDT) ? \
+				 radio_hdt_phy_get((cis_lll)->hdt.ri) : (cis_lll)->tx.phy)
+#define LLL_CIS_PHY_RX(cis_lll) (((cis_lll)->rx.phy == PHY_HDT) ? \
+				 radio_hdt_phy_get((cis_lll)->hdt.ri_rx) : (cis_lll)->rx.phy)
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_PHY_TX(cis_lll) ((cis_lll)->tx.phy)
+#define LLL_CIS_PHY_RX(cis_lll) ((cis_lll)->rx.phy)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
+/* Channel identifier, from the HPA when the CIS is on the LE HDT PHY, both the
+ * directions of a CIS on the LE HDT PHY use the LE HDT PHY.
+ */
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+#define LLL_CIS_CHAN_ID(cis_lll) (((cis_lll)->tx.phy == PHY_HDT) ? \
+				  lll_chan_id_hpa((cis_lll)->hdt.hpa) : \
+				  lll_chan_id((cis_lll)->access_addr))
+#else /* !CONFIG_BT_CTLR_PHY_HDT */
+#define LLL_CIS_CHAN_ID(cis_lll) lll_chan_id((cis_lll)->access_addr)
+#endif /* !CONFIG_BT_CTLR_PHY_HDT */
+
 #define LLL_CONN_ISO_EVENT_COUNT_MAX BIT64_MASK(39)
 
 struct lll_conn_iso_group {
@@ -100,7 +197,7 @@ struct lll_conn_iso_group {
 	uint32_t num_cis:5;   /* Number of CISes in this CIG */
 	uint32_t role:1;      /* 0: CENTRAL, 1: PERIPHERAL*/
 	uint32_t paused:1;    /* 1: CIG is paused */
-	uint32_t rfu0:1;
+	uint32_t packing:1;   /* 0: sequential, 1: interleaved */
 
 	/* ISO interval to calculate timestamp under FT > 1,
 	 * maximum ISO interval of 4 seconds can be represented in 22-bits.
@@ -112,6 +209,29 @@ struct lll_conn_iso_group {
 	uint16_t latency_prepare;
 	uint16_t lazy_prepare;
 	uint16_t latency_event;
+
+#if defined(CONFIG_BT_CTLR_CENTRAL_ISO_SLOT_WINDOW_JITTER) || \
+	defined(CONFIG_BT_CTLR_PERIPHERAL_ISO_SLOT_WINDOW_JITTER)
+	/* Resume subevent state to allow LLL to resume from a mid-event
+	 * position when the CIG event was wrapped around an overlapping role.
+	 */
+	uint8_t  is_lll_resume:1;
+	/* CIS handle being executed when a started CIG event was preempted to
+	 * be resumed. CISes before it in the event have already been closed and
+	 * their payload counts updated, hence must not be closed again on
+	 * resume.
+	 */
+	uint16_t cis_handle_resume;
+	/* Ticker expiry less the drift of the CIG event being executed, used
+	 * to identify the CIG event that cis_handle_resume belongs to.
+	 */
+	uint32_t ticks_anchor;
+	uint32_t ticks_start;
+	uint32_t ready_us;
+	uint32_t aa_us;
+#endif /* CONFIG_BT_CTLR_CENTRAL_ISO_SLOT_WINDOW_JITTER ||
+	* CONFIG_BT_CTLR_PERIPHERAL_ISO_SLOT_WINDOW_JITTER
+	*/
 
 #if defined(CONFIG_BT_CTLR_PERIPHERAL_ISO)
 	/* Window widening. Relies on vendor specific conversion macros, e.g.

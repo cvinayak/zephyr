@@ -11,8 +11,9 @@ tests:
     sysbuild: true
     extra_args:
       - CONF_FILE=${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/prj.conf
-      - EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-bt_ll_sw_split.conf"
-      - platform:nrf5340bsim/nrf5340/cpuapp:EXTRA_CONF_FILE=""
+      - EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-bt_ll_sw_split.conf;${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-hdt.conf"
+      - platform:nrf5340bsim/nrf5340/cpuapp:EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-hdt.conf"
+      - platform:nrf5340bsim/nrf5340/cpuapp:SB_CONFIG_NET_CORE_PHY_HDT=y
     harness: bsim
     harness_config:
       fixture: bsim_multi_test
@@ -21,4 +22,28 @@ tests:
       - application: sample.bluetooth.audio.bap_broadcast_source.interleaved.bsim
         path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
       - application: sample.bluetooth.audio.bap_broadcast_source.sequential.bsim
+        path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
+      - application: sample.bluetooth.audio.bap_broadcast_source.scanning.bsim
+        path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
+      - application: sample.bluetooth.audio.bap_broadcast_source.hdt.bsim
+        path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/
+  bluetooth.audio_samples.bsim.bap_broadcast_sink.phy_4m:
+    timeout: 600
+    tags:
+      - bluetooth
+    depends_on: bsim
+    platform_allow:
+      - nrf54l15bsim/nrf54l15/cpuapp
+    sysbuild: true
+    extra_args:
+      - CONF_FILE=${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/prj.conf
+      - EXTRA_CONF_FILE="${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-bt_ll_sw_split.conf;${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_sink/overlay-phy-4m.conf"
+    harness: bsim
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_bluetooth_audio_samples_bap_broadcast_sink_prj_conf_overlay-phy-4m_conf
+      tests_scripts:
+        - tests_scripts_phy_4m
+    required_applications:
+      - application: sample.bluetooth.audio.bap_broadcast_source.phy_4m.bsim
         path: ${ZEPHYR_BASE}/samples/bluetooth/audio/bap_broadcast_source/

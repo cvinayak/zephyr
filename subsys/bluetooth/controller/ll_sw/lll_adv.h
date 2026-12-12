@@ -35,8 +35,16 @@ struct lll_adv_iso {
 
 	uint8_t seed_access_addr[4];
 	uint8_t base_crc_init[2];
+
+#if defined(CONFIG_BT_CTLR_PHY_HDT)
+	/* Seed HPA of the BIG on the LE HDT PHY */
+	uint8_t shpa[PDU_HPA_SIZE];
+#endif /* CONFIG_BT_CTLR_PHY_HDT */
+
+	uint16_t lazy_prepare;
 	uint16_t latency_prepare;
 	uint16_t latency_event;
+
 	union {
 		struct lll_adv_iso_data_chan data_chan;
 
@@ -59,7 +67,7 @@ struct lll_adv_iso {
 	uint8_t num_bis:5;
 	uint8_t bn:3;
 	uint8_t nse:5;
-	uint8_t phy:3;
+	uint8_t phy:5;
 
 	uint32_t sub_interval:20;
 	uint32_t max_pdu:8;
@@ -109,6 +117,23 @@ struct lll_adv_iso {
 #if defined(HAL_RADIO_GPIO_HAVE_PA_PIN)
 	uint16_t pa_iss_us;
 #endif /* HAL_RADIO_GPIO_HAVE_PA_PIN */
+
+#if defined(CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER)
+	/* Index, in the order of transmission of the packing, of the first
+	 * subevent transmitted in the current (resumed) BIG event.
+	 */
+	uint16_t se_start;
+
+	/* Ticks at expire of the current BIG event anchor, without drift */
+	uint32_t ticks_anchor;
+
+	/* Ticks at expire of the reservation of the BIS to resume at */
+	uint32_t ticks_resume;
+
+	uint8_t is_lll_resume:1;
+	uint8_t is_resume_prepare:1;
+	uint8_t is_resume_due:1;
+#endif /* CONFIG_BT_CTLR_ADV_ISO_SLOT_WINDOW_JITTER */
 };
 
 struct lll_adv_sync {
@@ -118,8 +143,10 @@ struct lll_adv_sync {
 	uint8_t access_addr[4];
 	uint8_t crc_init[3];
 
+	uint16_t lazy_prepare;
 	uint16_t latency_prepare;
 	uint16_t latency_event;
+
 	uint16_t event_counter;
 
 	uint16_t data_chan_id;
