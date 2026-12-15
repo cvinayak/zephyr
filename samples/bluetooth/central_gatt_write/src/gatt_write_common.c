@@ -257,7 +257,9 @@ static void record_and_step(struct bt_conn *conn, uint16_t len)
 		printk("%s: count= %u, len= %u, rate= %u bps.\n", __func__,
 		       write_count, write_len, write_rate);
 
-		last_write_rate = write_rate;
+		if (last_write_rate != UINT32_MAX) {
+			last_write_rate = write_rate;
+		}
 
 		write_count = 0U;
 		write_len = 0U;
@@ -780,6 +782,8 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	notify_conn_reset();
 
 	bt_conn_unref(conn);
+
+	last_write_rate = UINT32_MAX;
 
 	if (conn_info.role == BT_CONN_ROLE_CENTRAL) {
 		start_scan_func();
