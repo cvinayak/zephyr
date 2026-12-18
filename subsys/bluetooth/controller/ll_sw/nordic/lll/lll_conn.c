@@ -246,9 +246,10 @@ void lll_conn_chan_map_update(struct lll_conn *lll, uint16_t event_counter)
 #if defined(CONFIG_BT_CENTRAL)
 /* Number of times central event being aborted by same event instance be skipped */
 /* NOTE: Coded PHY S8 coding of 251 byte PDU at 7.5 ms connection interval need up to 4 events
- *       to be skipped due to large connection event length.
+ *       to be skipped due to large connection event length, and a maximum length PDU Tx-Rx
+ *       chain at a Shorter Connection Interval more, as calculated in EVENT_DEFER_MAX.
  */
-#define CENTRAL_TRX_BUSY_ITERATION_MAX MIN(4U, (EVENT_DEFER_MAX))
+#define CENTRAL_TRX_BUSY_ITERATION_MAX (EVENT_DEFER_MAX)
 
 int lll_conn_central_is_abort_cb(void *next, void *curr,
 				 lll_prepare_cb_t *resume_cb)
@@ -287,9 +288,10 @@ int lll_conn_central_is_abort_cb(void *next, void *curr,
 #if defined(CONFIG_BT_PERIPHERAL)
 /* Number of times peripheral event being aborted by same event instance be skipped */
 /* NOTE: Coded PHY S8 coding of 251 byte PDU at 7.5 ms connection interval need up to 4 events
- *       to be skipped due to large connection event length.
+ *       to be skipped due to large connection event length, and a maximum length PDU Tx-Rx
+ *       chain at a Shorter Connection Interval more, as calculated in EVENT_DEFER_MAX.
  */
-#define PERIPHERAL_TRX_BUSY_ITERATION_MAX MIN(4U, (EVENT_DEFER_MAX))
+#define PERIPHERAL_TRX_BUSY_ITERATION_MAX (EVENT_DEFER_MAX)
 
 int lll_conn_peripheral_is_abort_cb(void *next, void *curr,
 				    lll_prepare_cb_t *resume_cb)

@@ -213,7 +213,20 @@ enum {
 /* Number of (connection interval) events that can occur per (connection) event length.
  * These number of event's prepare will be deferred if overlapping a single Tx-Rx chain.
  */
-#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+#if defined(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS)
+#if defined(CONFIG_BT_CTLR_DATA_LENGTH)
+#define EVENT_DEFER_PDU_OCTETS_MAX (CONFIG_BT_CTLR_DATA_LENGTH_MAX)
+#else /* !CONFIG_BT_CTLR_DATA_LENGTH */
+#define EVENT_DEFER_PDU_OCTETS_MAX (PDU_DC_PAYLOAD_SIZE_MIN)
+#endif /* !CONFIG_BT_CTLR_DATA_LENGTH */
+/* Tx-Rx chain of maximum length encrypted PDUs on the 1M PHY, each followed by tIFS */
+#define EVENT_DEFER_TRX_US ((PDU_DC_MAX_US(EVENT_DEFER_PDU_OCTETS_MAX, PHY_1M) + \
+			     EVENT_IFS_US) * 2U)
+/* Minimum supported connection interval events overlapped by the Tx-Rx chain, at least the
+ * events per 251 byte PDU Coded PHY S8 event length at the legacy minimum interval.
+ */
+#define EVENT_DEFER_MAX MAX(4U, DIV_ROUND_UP(EVENT_DEFER_TRX_US, CONFIG_BT_CTLR_SCI_MIN_US))
+#elif defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
 #define EVENT_DEFER_MAX 4U
 #elif defined(CONFIG_BT_CTLR_PHY_CODED)
 /* Connection events per 251 byte PDU Coded PHY S8 event length */
