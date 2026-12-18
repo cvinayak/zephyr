@@ -749,17 +749,31 @@ static void rr_st_idle(struct ll_conn *conn, uint8_t evt, void *param)
 				rr_set_state(conn, RR_STATE_ACTIVE);
 			} else if (central && incompat == INCOMPAT_RESOLVABLE) {
 				/* Central collision
-				 * => Send reject
+				 * => Send reject, or discard a request answered by the local
+				 *    procedure
 				 *
 				 * Local central incompatible procedure continues unaffected.
 				 */
+				ctx_local = llcp_lr_peek(conn);
 
-				/* Send reject */
-				struct node_rx_pdu *rx = (struct node_rx_pdu *)param;
-				struct pdu_data *pdu = (struct pdu_data *)rx->pdu;
+				if (IS_ENABLED(CONFIG_BT_CTLR_SHORTER_CONNECTION_INTERVALS) &&
+				    (ctx->proc == PROC_CONN_RATE) && (ctx_local != NULL) &&
+				    (ctx_local->proc == PROC_CONN_RATE)) {
+					/* The LL_CONNECTION_RATE_IND of the local procedure is
+					 * the response the Peripheral expects to its
+					 * LL_CONNECTION_RATE_REQ, a reject would then be
+					 * received outside of any Peripheral procedure.
+					 * => Discard the request
+					 */
+					ctx->done = 1U;
+				} else {
+					/* Send reject */
+					struct node_rx_pdu *rx = (struct node_rx_pdu *)param;
+					struct pdu_data *pdu = (struct pdu_data *)rx->pdu;
 
-				conn->llcp.remote.reject_opcode = pdu->llctrl.opcode;
-				rr_act_reject(conn);
+					conn->llcp.remote.reject_opcode = pdu->llctrl.opcode;
+					rr_act_reject(conn);
+				}
 			} else if (incompat == INCOMPAT_RESERVED) {
 				/* Protocol violation.
 				 * => Disconnect
