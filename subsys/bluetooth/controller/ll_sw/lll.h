@@ -582,6 +582,9 @@ struct event_done_extra_drift {
 	uint32_t start_to_address_actual_us;
 	uint32_t window_widening_event_us;
 	uint32_t preamble_to_addr_us;
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+	uint8_t window_widening_comp_ack;
+#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 };
 
 struct event_done_extra {

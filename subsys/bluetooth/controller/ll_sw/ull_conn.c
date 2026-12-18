@@ -1755,14 +1755,26 @@ void ull_conn_done(struct node_rx_event_done *done)
 		} else if (lll->role == BT_HCI_ROLE_PERIPHERAL) {
 			bool have_tx;
 
-			if (!conn->periph.drift_skip) {
+#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
+			/* Compensate drift using an event prepared after the previous drift
+			 * compensation was acknowledged by the LLL. Counting done events is not
+			 * used, as an event deferred over multiple connection intervals generates
+			 * one done event, and window widening saturates before enough done
+			 * events are counted.
+			 */
+			if ((conn->periph.ww_comp == PERIPH_WW_COMP_NONE) &&
+			    (done->extra.drift.window_widening_comp_ack ==
+			     lll->periph.window_widening_comp_req)) {
 				ull_drift_ticks_get(done, &ticks_drift_plus,
 						    &ticks_drift_minus);
 
-#if defined(CONFIG_BT_CTLR_CONN_INTERVAL_SHORT)
 				conn->periph.ww_comp_us = done->extra.drift.window_widening_event_us;
 				conn->periph.ww_comp = PERIPH_WW_COMP_PENDING;
-#endif /* CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+			}
+#else /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
+			if (!conn->periph.drift_skip) {
+				ull_drift_ticks_get(done, &ticks_drift_plus,
+						    &ticks_drift_minus);
 
 				if (ticks_drift_plus || ticks_drift_minus) {
 					conn->periph.drift_skip =
@@ -1771,6 +1783,7 @@ void ull_conn_done(struct node_rx_event_done *done)
 			} else {
 				conn->periph.drift_skip--;
 			}
+#endif /* !CONFIG_BT_CTLR_CONN_INTERVAL_SHORT */
 
 			if (!ull_tx_q_peek(&conn->tx_q)) {
 				ull_conn_tx_demux(UINT8_MAX);
