@@ -67,7 +67,13 @@
 #define COUNT_CENTRAL    17000U
 #define COUNT_PERIPHERAL 17600U
 #else /* !CONFIG_BT_USER_PHY_UPDATE */
-#define COUNT_CENTRAL    180000U
+/* The central's writes complete slightly fewer times than the peripheral's
+ * across the connection parameter update iterations, about 1100 behind at the
+ * end. The central completes its count after the peripheral has completed its
+ * count and before the central's next one second measurement, so that neither
+ * measurement includes a duration with only one of the devices writing.
+ */
+#define COUNT_CENTRAL    179100U
 #define COUNT_PERIPHERAL 180000U
 #endif /* !CONFIG_BT_USER_PHY_UPDATE */
 
