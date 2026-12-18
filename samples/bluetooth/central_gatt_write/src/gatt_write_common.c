@@ -14,6 +14,7 @@
 #include <zephyr/bluetooth/att.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 
 #include "gatt_write.h"
 
@@ -225,6 +226,49 @@ static void sci_step_perform(struct bt_conn *conn, enum sci_step step)
 }
 #endif /* CONFIG_BT_PERIPHERAL && CONFIG_BT_SHORTER_CONNECTION_INTERVALS */
 
+/* HCI LE Set PHY preference bits for GAP PHY preference bits */
+static uint8_t phy_hci_prefer_get(uint8_t gap_phys)
+{
+	uint8_t hci_phys;
+
+	hci_phys = gap_phys & (BT_GAP_LE_PHY_1M | BT_GAP_LE_PHY_2M | BT_GAP_LE_PHY_CODED);
+	if ((gap_phys & BT_GAP_LE_PHY_HDT) != 0U) {
+		hci_phys |= BT_HCI_LE_PHY_PREFER_HDT;
+	}
+
+	return hci_phys;
+}
+
+/* The Host API does not accept the LE HDT PHY as a preference, send HCI LE Set PHY directly.
+ * The LE PHY Update Complete event is reported through the le_phy_updated callback.
+ */
+static int phy_update_hdt(struct bt_conn *conn, const struct bt_conn_le_phy_param *param)
+{
+	struct bt_hci_cp_le_set_phy *cp;
+	struct net_buf *buf;
+	uint16_t handle;
+	int err;
+
+	err = bt_hci_get_conn_handle(conn, &handle);
+	if (err != 0) {
+		return err;
+	}
+
+	buf = bt_hci_cmd_alloc(K_FOREVER);
+	if (buf == NULL) {
+		return -ENOBUFS;
+	}
+
+	cp = net_buf_add(buf, sizeof(*cp));
+	cp->handle = sys_cpu_to_le16(handle);
+	cp->all_phys = 0U;
+	cp->tx_phys = phy_hci_prefer_get(param->pref_tx_phy);
+	cp->rx_phys = phy_hci_prefer_get(param->pref_rx_phy);
+	cp->phy_opts = sys_cpu_to_le16(BT_HCI_LE_PHY_CODED_ANY);
+
+	return bt_hci_cmd_send_sync(BT_HCI_OP_LE_SET_PHY, buf, NULL);
+}
+
 static void phy_update_iterate(struct bt_conn *conn)
 {
 	const struct bt_conn_le_phy_param phy_param[] = {
@@ -360,7 +404,12 @@ static void phy_update_iterate(struct bt_conn *conn)
 	       conn_phy_param.pref_rx_phy,
 	       conn_phy_param.options);
 
-	err = bt_conn_le_phy_update(conn, &conn_phy_param);
+	if (((conn_phy_param.pref_tx_phy | conn_phy_param.pref_rx_phy) &
+	     BT_GAP_LE_PHY_HDT) != 0U) {
+		err = phy_update_hdt(conn, &conn_phy_param);
+	} else {
+		err = bt_conn_le_phy_update(conn, &conn_phy_param);
+	}
 	if (err) {
 		printk("Failed to update PHY (%d).\n", err);
 		return;
